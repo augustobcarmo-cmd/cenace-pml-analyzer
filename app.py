@@ -340,9 +340,13 @@ def pedir_guardado(claves, quitar=False, catalogo=None):
     st.session_state.pop("_sin_token", None)
 
 
-def cargar_guardados(claves):
+def cargar_guardados(claves, reintento=False):
     """Trae del GitHub el historial guardado (solo los años nuevos o cambiados). Devuelve avisos."""
     meta, alm, avisos = nodos_guardados(), almacen(), []
+    try:
+        ref = _indice_remoto().get("_ref") or dp.RAMA_DATOS
+    except RuntimeError:
+        ref = dp.RAMA_DATOS
     for c in claves:
         m = meta.get(c)
         if not m or not m.get("cobertura"):
@@ -352,8 +356,11 @@ def cargar_guardados(claves):
         if s is not None and s.remoto.get("_indice") == sello:
             continue
         try:
-            df, sellos = dp.leer_serie_remota(m, s.remoto if s else {})
+            df, sellos = dp.leer_serie_remota(m, s.remoto if s else {}, ref)
         except RuntimeError as e:
+            if not reintento:                  # el índice en caché pudo quedar viejo: leerlo de nuevo
+                _indice_remoto.clear()
+                return cargar_guardados(claves, reintento=True)
             avisos.append(f"No se pudo leer el historial guardado de {c} ({e}); se descarga del CENACE.")
             continue
         alm.agregar(c, df, dp.intervalos_de_json(m["cobertura"]), remoto={**sellos, "_indice": sello})

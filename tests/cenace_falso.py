@@ -130,8 +130,23 @@ def reiniciar_registro():
     API.update({"puts": [], "dispatches": [], "token": None})
 
 
+SHAS = {"datos": "d" * 40, "guardados": "b" * 40, "main": "a" * 40}
+
+
+def refs_git():
+    """Respuesta de info/refs (protocolo git) con el sha de cada rama."""
+    lineas = [f"{sha} refs/heads/{rama}" + ("\x00multi_ack thin-pack" if i == 0 else "") + "\n"
+              for i, (rama, sha) in enumerate(SHAS.items())]
+    cuerpo = "001e# service=git-upload-pack\n0000" + "".join(f"{len(x) + 4:04x}{x}" for x in lineas) + "0000"
+    return Resp(200, text="", content=cuerpo.encode())
+
+
 def github_get(url):
     LLAMADAS["github"] += 1
+    if url.endswith("/info/refs?service=git-upload-pack"):
+        return refs_git()
+    for rama, sha in SHAS.items():
+        url = url.replace(f"/{sha}/", f"/{rama}/")
     if url.endswith("/datos/indice.json"):
         return Resp(200, payload=indice_guardado())
     if url.endswith("/guardados/nodos.json"):
@@ -222,7 +237,7 @@ OSM = {"elements": [
 
 
 def requests_get(url, headers=None, timeout=None, **kw):
-    if "raw.githubusercontent.com" in url:
+    if "raw.githubusercontent.com" in url or url.endswith("/info/refs?service=git-upload-pack"):
         return github_get(url)
     if "sidof" in url:
         return sidof_get(url)

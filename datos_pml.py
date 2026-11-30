@@ -427,20 +427,38 @@ def archivo_nodo(clave: str, proceso: str = PROCESO) -> str:
     return f"{carpeta_nodo(clave, proceso)}.parquet"
 
 
-def url_remota(ruta: str, rama: str = RAMA_DATOS) -> str:
-    return f"https://raw.githubusercontent.com/{REPO_DATOS}/{rama}/{ruta}"
+def url_remota(ruta: str, ref: str = RAMA_DATOS) -> str:
+    """URL de un archivo del repositorio en una rama o, mejor, en un commit (sha)."""
+    return f"https://raw.githubusercontent.com/{REPO_DATOS}/{ref}/{ruta}"
 
 
-def _get_remoto(ruta: str, rama: str, timeout: int):
+def sha_ramas(timeout: int = 15) -> dict:
+    """{rama: sha} del repositorio, por el protocolo git (no gasta el límite de la API).
+
+    Leer por sha y no por nombre de rama evita la caché de raw.githubusercontent.com
+    (hasta 5 min): el índice y sus archivos salen siempre del mismo commit.
+    """
     try:
-        return requests.get(url_remota(ruta, rama), timeout=timeout)
-    except requests.RequestException as e:
+        r = requests.get(f"https://github.com/{REPO_DATOS}.git/info/refs?service=git-upload-pack",
+                         timeout=timeout)
+    except Exception:              # noqa: BLE001 — sin sha se lee por nombre de rama
+        return {}
+    if r.status_code != 200:
+        return {}
+    return {m.group(2).decode(): m.group(1).decode()
+            for m in re.finditer(rb"([0-9a-f]{40}) refs/heads/([^\x00\n]+)", r.content)}
+
+
+def _get_remoto(ruta: str, ref: str, timeout: int):
+    try:
+        return requests.get(url_remota(ruta, ref), timeout=timeout)
+    except Exception as e:         # noqa: BLE001 — cualquier falla de red se informa igual
         raise RuntimeError(f"GitHub no respondió: {type(e).__name__}") from e
 
 
-def leer_json_remoto(ruta: str, rama: str = RAMA_DATOS, timeout: int = 20) -> dict:
-    """JSON de una rama del repositorio ({} si no existe); RuntimeError si falla."""
-    r = _get_remoto(ruta, rama, timeout)
+def leer_json_remoto(ruta: str, ref: str = RAMA_DATOS, timeout: int = 20) -> dict:
+    """JSON de una rama o commit del repositorio ({} si no existe); RuntimeError si falla."""
+    r = _get_remoto(ruta, ref, timeout)
     if r.status_code == 404:
         return {}
     if r.status_code != 200:
@@ -452,15 +470,20 @@ def leer_json_remoto(ruta: str, rama: str = RAMA_DATOS, timeout: int = 20) -> di
 
 
 def leer_indice_remoto(timeout: int = 20) -> dict:
-    return leer_json_remoto(INDICE, RAMA_DATOS, timeout)
+    """indice.json de la rama datos, con «_ref» = commit del que salió (para leer sus archivos)."""
+    ref = sha_ramas().get(RAMA_DATOS) or RAMA_DATOS
+    indice = leer_json_remoto(INDICE, ref, timeout)
+    if indice:
+        indice["_ref"] = ref
+    return indice
 
 
 def leer_registro_remoto(timeout: int = 20) -> dict:
-    return leer_json_remoto(REGISTRO, RAMA_GUARDADOS, timeout)
+    return leer_json_remoto(REGISTRO, sha_ramas().get(RAMA_GUARDADOS) or RAMA_GUARDADOS, timeout)
 
 
-def leer_parquet_remoto(ruta: str, timeout: int = 60) -> pd.DataFrame:
-    r = _get_remoto(ruta, RAMA_DATOS, timeout)
+def leer_parquet_remoto(ruta: str, ref: str = RAMA_DATOS, timeout: int = 60) -> pd.DataFrame:
+    r = _get_remoto(ruta, ref, timeout)
     if r.status_code != 200:
         raise RuntimeError(f"GitHub respondió {r.status_code} para {ruta}")
     return normalizar(pd.read_parquet(io.BytesIO(r.content)))
@@ -475,14 +498,15 @@ def archivos_del_indice(meta: dict) -> dict:
     return {}
 
 
-def leer_serie_remota(meta: dict, sellos_cargados: dict | None = None, workers: int = 8):
+def leer_serie_remota(meta: dict, sellos_cargados: dict | None = None, ref: str = RAMA_DATOS,
+                      workers: int = 8):
     """(df con los años nuevos o cambiados, {año: sello}) de un nodo de la rama datos."""
     pendientes = {a: v for a, v in archivos_del_indice(meta).items()
                   if (sellos_cargados or {}).get(a) != v[1]}
     if not pendientes:
         return normalizar(None), {}
     with ThreadPoolExecutor(max_workers=min(workers, len(pendientes))) as ex:
-        partes = list(ex.map(lambda v: leer_parquet_remoto(v[0]), pendientes.values()))
+        partes = list(ex.map(lambda v: leer_parquet_remoto(v[0], ref), pendientes.values()))
     return fusionar(*partes), {a: v[1] for a, v in pendientes.items()}
 
 
