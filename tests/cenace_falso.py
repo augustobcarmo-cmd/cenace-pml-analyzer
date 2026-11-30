@@ -92,36 +92,78 @@ def session_get(self, url, timeout=None, **kw):
 
 @lru_cache(maxsize=None)
 def serie_guardada(nodo, hasta_iso):
-    """Lo que la rama datos falsa tiene del nodo: desde su inicio hasta `hasta`."""
+    """Lo que la rama datos falsa tiene del nodo: {año: bytes del Parquet} desde su inicio hasta `hasta`."""
     hasta = date.fromisoformat(hasta_iso)
     fechas = pd.date_range(max(_inicio(nodo), INICIO_MTR), hasta, freq="D")
     filas = [(f, h, *componentes(nodo, f.date(), h)) for f in fechas for h in range(1, 25)]
     df = pd.DataFrame(filas, columns=["fecha", "hora", "pml", "pml_ene", "pml_per", "pml_cng"])
-    buf = io.BytesIO()
-    df.to_parquet(buf, index=False)
-    return buf.getvalue(), len(df)
+    anios = {}
+    for anio, g in df.groupby(df["fecha"].dt.year):
+        buf = io.BytesIO()
+        g.to_parquet(buf, index=False)
+        anios[str(anio)] = (buf.getvalue(), len(g))
+    return anios
 
 
 def indice_guardado():
     hasta = ultimo_publicado().isoformat()
+    sello = f"{hasta}T15:40:00Z"
     nodos = {}
     for n in GUARDADOS:
-        _, filas = serie_guardada(n, hasta)
+        anios = serie_guardada(n, hasta)
         nodos[n] = {"sistema": SISTEMA_NODO.get(n, "SIN"), "cobertura": [[INICIO_MTR.isoformat(), hasta]],
-                    "filas": filas, "desde": max(_inicio(n), INICIO_MTR).isoformat(), "hasta": hasta,
-                    "archivo": f"MTR/{n}.parquet", "actualizado": f"{hasta}T15:40:00Z"}
-    return {"version": 1, "proceso": "MTR", "actualizado": f"{hasta}T15:40:00Z", "nodos": nodos}
+                    "filas": sum(f for _, f in anios.values()), "desde": max(_inicio(n), INICIO_MTR).isoformat(),
+                    "hasta": hasta, "actualizado": sello,
+                    "anios": {a: {"archivo": f"MTR/{n}/{a}.parquet", "filas": f, "bytes": len(b), "actualizado": sello}
+                              for a, (b, f) in anios.items()}}
+    return {"version": 1, "proceso": "MTR", "actualizado": sello, "nodos": nodos}
+
+
+# Registro de nodos guardados (rama guardados) y API de GitHub
+REGISTRO = {"nodos": {n: {"guardado": "2026-11-24"} for n in GUARDADOS}}
+API = {"puts": [], "dispatches": [], "token": None}
+
+
+def reiniciar_registro():
+    REGISTRO.clear()
+    REGISTRO.update({"version": 1, "nodos": {n: {"guardado": "2026-11-24"} for n in GUARDADOS}})
+    API.update({"puts": [], "dispatches": [], "token": None})
 
 
 def github_get(url):
     LLAMADAS["github"] += 1
-    if url.endswith("/indice.json"):
+    if url.endswith("/datos/indice.json"):
         return Resp(200, payload=indice_guardado())
-    m = re.search(r"/MTR/([^/]+)\.parquet$", url)
+    if url.endswith("/guardados/nodos.json"):
+        return Resp(200, payload=json.loads(json.dumps(REGISTRO)))
+    m = re.search(r"/datos/MTR/([^/]+)/(\d{4})\.parquet$", url)
     if m and m.group(1) in GUARDADOS:
-        contenido, _ = serie_guardada(m.group(1), ultimo_publicado().isoformat())
+        contenido, _ = serie_guardada(m.group(1), ultimo_publicado().isoformat())[m.group(2)]
         return Resp(200, text="", content=contenido)
     return Resp(404, text="404: Not Found")
+
+
+def api_request(metodo, url, headers=None, timeout=None, params=None, json=None, **kw):
+    """api.github.com: contents de nodos.json (rama guardados) y repository_dispatch."""
+    import base64
+    import json as js
+    API["token"] = (headers or {}).get("Authorization")
+    if url.endswith("/contents/nodos.json") and metodo == "GET":
+        assert (params or {}).get("ref") == "guardados"
+        texto = js.dumps(REGISTRO)
+        return Resp(200, payload={"sha": f"sha{len(API['puts'])}",
+                                  "content": base64.b64encode(texto.encode()).decode()})
+    if url.endswith("/contents/nodos.json") and metodo == "PUT":
+        assert json["branch"] == "guardados" and json["sha"] == f"sha{len(API['puts'])}"
+        nuevo = js.loads(base64.b64decode(json["content"]).decode("utf-8"))
+        REGISTRO.clear()
+        REGISTRO.update(nuevo)
+        API["puts"].append(json["message"])
+        return Resp(200, payload={"content": {"sha": f"sha{len(API['puts'])}"}})
+    if url.endswith("/dispatches") and metodo == "POST":
+        API["dispatches"].append(json)
+        return Resp(204, text="")
+    raise AssertionError(f"API inesperada: {metodo} {url}")
 
 
 def fix(d):

@@ -10,12 +10,13 @@ App publicada: https://pml-cenace-mx.streamlit.app
 
 ## Cómo se usa
 
-1. Busca uno o varios nodos en la barra lateral (por nombre, clave, zona o estado; «Tast» muestra Tastiota y Maniobras Tastiota).
+1. Busca uno o varios nodos en la barra lateral (por nombre, clave, zona, estado o kV; «Tast» muestra Tastiota y Maniobras Tastiota). Los nodos guardados van primero en la lista y también como atajos (💾) debajo del botón.
 2. Pulsa **📑 Generar informe**.
    - **Un nodo:** ficha individual.
    - **Dos o más:** comparación lado a lado, con la ficha de cada nodo a un clic.
 3. Ajusta el **período** (todo el historial, período común, últimos 12 meses, últimos 3 años, un año o personalizado) y la **moneda** (MXN o USD): el informe se recalcula sin volver a descargar.
 4. Descarga el **informe en Excel** o los **datos horarios** (Excel o CSV) al final del informe.
+5. Si vas a volver a ese nodo, pulsa **💾 Guardar historial**: desde entonces su informe sale de inmediato.
 
 ## Qué trae el informe
 
@@ -41,11 +42,14 @@ Convenciones (también en la portada del Excel):
 
 El SW-PML entrega como máximo 7 días y 20 nodos por consulta, y el MTR existe desde el 27-ene-2017: el historial de un nodo son unas 510 consultas (hasta 20 nodos comparten las mismas consultas). Para no repetir ese trabajo:
 
-- **Nodos de las listas guardadas** (`data/listas_nodos.json`): la GitHub Action `Actualizar historial de PML (MTR)` guarda todo su historial en la rama **`datos`** (un Parquet por nodo e `indice.json`) y suma los días nuevos dos veces al día. Su informe sale de inmediato, con todo el historial. En el buscador llevan 💾.
+- **Nodos guardados (💾):** su historial completo vive en la rama **`datos`** del repositorio y su informe sale de inmediato.
+  - Se guardan uno a uno con **💾 Guardar historial** en el informe del nodo, y se quitan con **Dejar de guardar**.
+  - La app anota el nodo en `nodos.json` de la rama **`guardados`** y lanza la GitHub Action `Actualizar historial de PML (MTR)`. La Action baja el historial completo (≈3 min), suma los días nuevos a las 9:37 y 17:37 (CDMX) y borra los nodos que se quitaron.
+  - Para escribir en el registro, la app necesita el secreto `GITHUB_DATOS_TOKEN` en Streamlit: un token *fine-grained* de GitHub solo para este repositorio, con permiso **Contents: Read and write**. Sin él, el botón explica cómo crearlo y cómo editar `nodos.json` a mano.
+  - Tope: 80 nodos guardados.
 - **Cualquier otro nodo:** el primer informe descarga todo su historial del CENACE (unas 460-510 consultas en paralelo; el 24-nov-2026 tardó ~1-2 min desde Streamlit Cloud). Si la estimación pasa de 4 minutos, baja primero los últimos 12 meses. Tras muchas consultas seguidas el CENACE empieza a demorar las respuestas: la descarga se corta a los 2.5 min con lo más reciente, y las semanas que falten se completan con **⏪ Un año más** y **⏮ Completar desde 2017**. Lo descargado queda en memoria y lo comparten todas las sesiones mientras la app está despierta; Streamlit Cloud borra la memoria cuando la app se duerme.
-- Para guardar un nodo para siempre, agrégalo a una lista en `data/listas_nodos.json`: el push dispara la Action, que descarga su historial completo.
 
-La rama `datos` se publica como un único commit sin historial, así el repositorio no crece. La Action se puede correr a mano en *Actions → Actualizar historial de PML (MTR) → Run workflow*, con claves extra opcionales.
+La rama `datos` guarda un Parquet por nodo y año (`MTR/<clave>/<año>.parquet`) más `indice.json`, y se publica como un único commit sin historial: cada corrida reescribe solo los años con datos nuevos, así el repositorio no crece. La Action también se puede correr a mano en *Actions → Actualizar historial de PML (MTR) → Run workflow*.
 
 Comportamiento del SW-PML verificado el 24-nov-2026: lapsos de más de 7 días o más de 20 nodos dan HTTP 400; fechas antes del inicio del mercado, también. Un nodo sin datos en el lapso (porque aún no existía) llega vacío sin afectar a los demás. Un lapso que pasa del último día publicado devuelve solo los días publicados. Los días de cambio de horario (hasta 2022) tienen 23 o 25 horas.
 
@@ -62,7 +66,7 @@ La app muestra las novedades de cada versión, con un botón para agregar los no
 
 ## Otras funciones
 
-- Filtros que acotan el buscador (sistema, estado, municipio, zona, CCR, kV), importación de claves pegadas desde Excel y listas guardadas.
+- **Buscador:** busca en el nombre, la clave, la zona, el estado, el CCR y los kV; «Select N matches» agrega todas las coincidencias.
 - **Enlaces:** cada informe deja su enlace (`?nodos=…&moneda=…&periodo=…`), que abre la app y genera el mismo informe. Los enlaces de la versión anterior (`desde`/`hasta`) siguen funcionando.
 - **Ubicación aproximada** de los nodos en un mapa (subestaciones de OpenStreetMap con nombre parecido en el mismo estado).
 
@@ -75,7 +79,7 @@ La app muestra las novedades de cada versión, con un botón para agregar los no
 | MTR y MDA | Solo MTR |
 | Cada consulta descarga todo de nuevo | Historial guardado (rama `datos`) y memoria compartida; solo se descarga lo que falta |
 | Dashboard de PML sin componentes | Congestión, pérdidas y diferencial nodal; perfiles para solar y baterías; lecturas automáticas |
-| Caja de claves y catálogo actualizado a mano | Buscador desplegable, filtros, importación, listas, enlaces y catálogo automático |
+| Caja de claves y catálogo actualizado a mano | Buscador desplegable, nodos guardados uno a uno desde el informe, enlaces y catálogo automático |
 | USD solo con token de Banxico; Excel de datos en USD con valores en MXN | Banxico o DOF, FIX de cada día, error visible si no hay tipo de cambio |
 | Plotly `Scattermapbox`, `use_container_width` | `Scattermap` (Plotly 7), `width="stretch"` (Streamlit 1.67) |
 
@@ -90,13 +94,12 @@ La app muestra las novedades de cada versión, con un botón para agregar los no
 ├── excel_informe.py                       # Excel del informe y datos horarios (Excel, CSV)
 ├── ubicacion.py                           # Subestaciones de OpenStreetMap y emparejamiento
 ├── catalogo.py                            # Lectura, etiquetas y diferencias del catálogo
-├── scripts/actualizar_datos.py            # Historial de los nodos de las listas (rama datos)
+├── scripts/actualizar_datos.py            # Historial de los nodos guardados (rama datos)
 ├── scripts/actualizar_catalogo.py         # Descarga y valida el catálogo nuevo
-├── .github/workflows/actualizar-datos.yml
+├── .github/workflows/actualizar-datos.yml  # Historial de los nodos guardados (ramas guardados → datos)
 ├── .github/workflows/actualizar-catalogo.yml
 ├── data/catalogo_nodos.xlsx               # Catálogo oficial de NodosP del CENACE
 ├── data/catalogo_cambios.json             # Novedades de la última versión (lo escribe la Action)
-├── data/listas_nodos.json                 # Listas guardadas {nombre: [claves]}; sus nodos se guardan en la rama datos
 └── tests/                                 # Pruebas con CENACE, Banxico, DOF, GitHub y OSM simulados
 ```
 

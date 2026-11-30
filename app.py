@@ -16,17 +16,18 @@ Módulos:
 - informe.py: estadísticas, componentes, distribuciones, solar/BESS y lecturas.
 - graficas.py, excel_informe.py, ubicacion.py: gráficas, archivos y mapa.
 - scripts/actualizar_datos.py + .github/workflows/actualizar-datos.yml: historial
-  guardado de los nodos de las listas (rama `datos`, actualización diaria).
+  guardado de los nodos guardados (registro en la rama `guardados`, datos en la rama
+  `datos`, actualización dos veces al día).
 
 Cambios respecto al original:
 - Sin BESS de scoring ni KMZ. Un solo flujo, nodos → informe (sin «modo de uso»).
 - Solo MTR. El período por defecto es todo el historial del nodo.
-- Historial guardado de los nodos de las listas; los demás se descargan bajo demanda
-  (12 meses y, si se pide, todo el historial) y quedan en memoria mientras la app
-  está despierta.
+- Nodos guardados uno a uno con el botón «💾 Guardar» del informe (necesita el
+  secreto GITHUB_DATOS_TOKEN); los demás se descargan bajo demanda y quedan en
+  memoria mientras la app está despierta.
 - USD con el FIX del día de operación (Banxico con token; si no, DOF).
-- Buscador por nombre, filtros, importación, listas guardadas, enlaces y novedades
-  del catálogo (lo actualiza una GitHub Action; ya no se sube a mano).
+- Buscador por nombre, atajos a los nodos guardados, enlaces y novedades del catálogo
+  (lo actualiza una GitHub Action; ya no se sube a mano).
 """
 
 import hashlib
@@ -70,7 +71,6 @@ st.markdown(f"""
 
 WORKERS = 8
 MAX_NODOS_INFORME = 30
-MAX_AGREGAR_FILTRO = MAX_NODOS_INFORME
 VENTANA_INICIAL = 365            # días que se bajan primero si el historial completo tardaría mucho
 LIMITE_AUTO = float(os.environ.get("PML_LIMITE_AUTO", 240))   # s: hasta aquí se baja todo de una vez
 TOPE_INICIAL = 150               # s: tope de la primera descarga (si el CENACE se pone lento)
@@ -81,7 +81,11 @@ MONEDAS = {"MXN": "🇲🇽 MXN (pesos)", "USD": "🇺🇸 USD (dólares)"}
 PERIODOS = {"todo": "Todo el historial", "comun": "Período común", "12m": "Últimos 12 meses",
             "3a": "Últimos 3 años", "anio": "Un año", "pers": "Personalizado"}
 COMPARACION = "__comparacion__"
+ICONOS = {"guardado": "💾 ", "guardando": "⏳ ", "quitando": "🗑️ "}
 RUTA_DATA = os.path.join(os.path.dirname(__file__), "data")
+URL_REPO = f"https://github.com/{dp.REPO_DATOS}"
+URL_ACTION = f"{URL_REPO}/actions/workflows/actualizar-datos.yml"
+VIGENCIA_AVISO = 20 * 60         # s que vale en la sesión un «guardando» o «quitando» recién pedido
 PLOTLY_CONFIG = {"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"]}
 
 
@@ -117,12 +121,6 @@ def indice_buscador(llave, _catalogo):
 
 
 @st.cache_data(show_spinner=False)
-def catalogo_df(llave, _catalogo):
-    df = pd.DataFrame.from_dict(_catalogo, orient="index").reset_index()
-    return df.rename(columns={"index": "clave"})
-
-
-@st.cache_data(show_spinner=False)
 def _leer_json_archivo(ruta, firma):
     try:
         with open(ruta, encoding="utf-8") as fh:
@@ -135,12 +133,6 @@ def _leer_json_data(nombre):
     ruta = os.path.join(RUTA_DATA, nombre)
     firma = _firma_archivo(ruta)
     return _leer_json_archivo(ruta, firma) if firma else {}
-
-
-def cargar_listas_guardadas():
-    """{nombre: [claves]} desde data/listas_nodos.json."""
-    datos = _leer_json_data("listas_nodos.json")
-    return {str(k): parse_lista_claves(" ".join(map(str, v))) for k, v in datos.items() if isinstance(v, list)}
 
 
 def cargar_novedades_catalogo():
@@ -281,37 +273,90 @@ def ritmo_cenace():
     return {"seg": SEG_POR_CONSULTA}
 
 
-@st.cache_data(show_spinner=False, ttl=1800)
+@st.cache_data(show_spinner=False, ttl=300)
 def _indice_remoto():
     return dp.leer_indice_remoto()
 
 
+@st.cache_data(show_spinner=False, ttl=60)
+def _registro_remoto():
+    return dp.leer_registro_remoto()
+
+
 def nodos_guardados():
-    """{clave: metadatos} de los nodos con historial guardado en la rama `datos`."""
+    """{clave: metadatos} de los nodos con historial ya guardado en la rama `datos`."""
     try:
         return _indice_remoto().get("nodos") or {}
     except RuntimeError:
         return {}
 
 
+def token_github():
+    try:
+        return st.secrets.get("GITHUB_DATOS_TOKEN", "")
+    except Exception:
+        return ""
+
+
+def estados_guardado():
+    """{clave: "guardado" | "guardando" | "quitando"} según el índice, el registro y lo pedido en la sesión."""
+    try:
+        registro = set(dp.claves_registro(_registro_remoto()))
+    except RuntimeError:
+        registro = set()
+    indice = set(nodos_guardados())
+    ahora = time.time()
+    pedidos = {c: (accion, t) for c, (accion, t) in st.session_state.get("_pedidos_guardado", {}).items()
+               if ahora - t < VIGENCIA_AVISO}
+    out = {}
+    for c in indice | registro | set(pedidos):
+        accion = pedidos.get(c, (None, 0))[0]
+        if accion == "quitar" or (c in indice and c not in registro and registro):
+            out[c] = "quitando"
+        elif c in indice:
+            out[c] = "guardado"
+        else:
+            out[c] = "guardando"
+    return out
+
+
+def pedir_guardado(claves, quitar=False, catalogo=None):
+    """Agrega o quita nodos del registro de guardados y lanza la GitHub Action."""
+    token = token_github()
+    if not token:
+        st.session_state["_sin_token"] = list(claves)
+        return
+    try:
+        dp.actualizar_registro(token, agregar=() if quitar else claves, quitar=claves if quitar else (),
+                               nombres={c: nombre_nodo(c, catalogo or {}) for c in claves})
+    except RuntimeError as e:
+        st.session_state["_error_guardado"] = str(e)
+        return
+    pedidos = dict(st.session_state.get("_pedidos_guardado", {}))
+    for c in claves:
+        pedidos[c] = ("quitar" if quitar else "agregar", time.time())
+    st.session_state["_pedidos_guardado"] = pedidos
+    _registro_remoto.clear()
+    st.session_state.pop("_sin_token", None)
+
+
 def cargar_guardados(claves):
-    """Trae del GitHub el historial guardado de los nodos que lo tengan. Devuelve avisos."""
+    """Trae del GitHub el historial guardado (solo los años nuevos o cambiados). Devuelve avisos."""
     meta, alm, avisos = nodos_guardados(), almacen(), []
     for c in claves:
         m = meta.get(c)
         if not m or not m.get("cobertura"):
             continue
         s = alm.get(c)
-        if s is not None and s.remoto == m.get("actualizado", ""):
+        sello = m.get("actualizado", "")
+        if s is not None and s.remoto.get("_indice") == sello:
             continue
-        df = None
-        if m.get("filas"):
-            try:
-                df = dp.leer_serie_remota(m["archivo"])
-            except RuntimeError as e:
-                avisos.append(f"No se pudo leer el historial guardado de {c} ({e}); se descarga del CENACE.")
-                continue
-        alm.agregar(c, df, dp.intervalos_de_json(m["cobertura"]), remoto=m.get("actualizado", ""))
+        try:
+            df, sellos = dp.leer_serie_remota(m, s.remoto if s else {})
+        except RuntimeError as e:
+            avisos.append(f"No se pudo leer el historial guardado de {c} ({e}); se descarga del CENACE.")
+            continue
+        alm.agregar(c, df, dp.intervalos_de_json(m["cobertura"]), remoto={**sellos, "_indice": sello})
     return avisos
 
 
@@ -408,6 +453,8 @@ def tabla_errores(errores):
 
 def generar_informe(claves, catalogo, modo="inicial"):
     """Junta los datos del informe (historial guardado + descargas) y lo deja en sesión."""
+    if any(estados.get(c) == "guardando" for c in claves):     # quizá la Action ya terminó
+        _indice_remoto.clear()
     with st.spinner("Leyendo el historial guardado…"):
         avisos = cargar_guardados(claves)
     ultimo = dp.ultimo_dia_mtr()
@@ -797,13 +844,67 @@ def render_descargas(claves, dfs, fichas, comp, catalogo, u, ini, fin, fx_txt, u
     st.caption("Los archivos se generan al pulsar; con años de datos horarios el Excel tarda unos segundos.")
 
 
+def render_guardado(claves, catalogo):
+    """Estado de guardado de los nodos del informe y botones para guardar o dejar de guardar."""
+    nom = lambda c: f"{nombre_nodo(c, catalogo)} ({c})"          # noqa: E731
+    por_estado = {e: [c for c in claves if estados.get(c) == e] for e in ("guardado", "guardando", "quitando")}
+    sin = [c for c in claves if c not in estados]
+    with st.container(border=True):
+        c1, c2 = st.columns([3, 1.2], vertical_alignment="center")
+        partes = []
+        if por_estado["guardado"]:
+            partes.append("💾 **Guardado:** " + ", ".join(map(nom, por_estado["guardado"]))
+                          + " · su historial se actualiza solo dos veces al día.")
+        if por_estado["guardando"]:
+            partes.append("⏳ **Guardando:** " + ", ".join(map(nom, por_estado["guardando"]))
+                          + f" · la [GitHub Action]({URL_ACTION}) baja el historial completo (≈3 min); después "
+                            "el informe sale de inmediato.")
+        if por_estado["quitando"]:
+            partes.append("🗑️ **Se deja de guardar:** " + ", ".join(map(nom, por_estado["quitando"]))
+                          + " · la próxima corrida de la Action borra su historial guardado.")
+        if sin:
+            partes.append("**Sin guardar:** " + ", ".join(map(nom, sin))
+                          + " · su historial vive en memoria solo mientras la app está despierta.")
+        c1.markdown("  \n".join(partes))
+        with c2:
+            if sin:
+                etiqueta = "💾 Guardar historial" if len(sin) == 1 else f"💾 Guardar los {len(sin)}"
+                if st.button(etiqueta, key="btn_guardar", type="primary", width="stretch",
+                             help="Lo guarda en el repositorio: la próxima vez el informe sale de inmediato."):
+                    pedir_guardado(sin, catalogo=catalogo)
+                    st.rerun()
+            if por_estado["guardado"]:
+                with st.popover("Dejar de guardar", width="stretch"):
+                    quitar = st.multiselect("Nodos", por_estado["guardado"], format_func=nom, key="quitar_sel",
+                                            default=por_estado["guardado"] if len(por_estado["guardado"]) == 1 else [])
+                    st.caption("Se borra su historial guardado; puedes volver a guardarlo cuando quieras.")
+                    if st.button("🗑️ Dejar de guardar", key="btn_quitar", disabled=not quitar):
+                        pedir_guardado(quitar, quitar=True, catalogo=catalogo)
+                        st.rerun()
+    error = st.session_state.pop("_error_guardado", None)
+    if error:
+        st.error(f"No se pudo guardar: {error}.")
+    pendientes = st.session_state.get("_sin_token")
+    if pendientes:
+        linea = ", ".join(f'"{c}": {{}}' for c in pendientes)
+        st.info(
+            "**Para guardar desde la app falta un token de GitHub** (se configura una sola vez):\n"
+            "1. En GitHub: *Settings → Developer settings → Personal access tokens → Fine-grained tokens → "
+            f"Generate new token*. Repositorio: solo `{dp.REPO_DATOS}`. Permiso: **Contents: Read and write**.\n"
+            "2. En Streamlit Cloud: la app → *Settings → Secrets*; agrega "
+            "`GITHUB_DATOS_TOKEN = \"github_pat_…\"` y guarda.\n\n"
+            f"Mientras tanto, a mano: en [nodos.json de la rama {dp.RAMA_GUARDADOS}]"
+            f"({URL_REPO}/edit/{dp.RAMA_GUARDADOS}/{dp.REGISTRO}) agrega `{linea}` dentro de `\"nodos\"` y "
+            f"confirma; la Action lo guarda en su próxima corrida (9:37 o 17:37) o al momento con "
+            f"[Run workflow]({URL_ACTION}).")
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # SELECCIÓN DE NODOS Y ENLACES
 # ═══════════════════════════════════════════════════════════════════════
-def agregar_nodos(claves, reemplazar=False, limpiar_importacion=False):
+def agregar_nodos(claves, reemplazar=False):
     """Programa claves para el buscador y vuelve a ejecutar (se aplican antes de dibujarlo)."""
-    st.session_state["_nodos_pendientes"] = {"claves": list(claves), "reemplazar": reemplazar,
-                                             "limpiar_importacion": limpiar_importacion}
+    st.session_state["_nodos_pendientes"] = {"claves": list(claves), "reemplazar": reemplazar}
     st.rerun()
 
 
@@ -816,8 +917,6 @@ def aplicar_nodos_pendientes():
         if c not in actuales:
             actuales.append(c)
     st.session_state["nodos_sel"] = actuales
-    if pend.get("limpiar_importacion"):
-        st.session_state["import_texto"] = ""
 
 
 def aplicar_query_params():
@@ -892,6 +991,19 @@ if catalogo and novedades.get("version") == catalogo_version:
         st.caption(f"Fuente: CENACE, Catálogo de NodosP · revisado el {str(novedades.get('revisado', ''))[:10]}")
 
 guardados = nodos_guardados()
+estados = estados_guardado()
+
+
+def pill_a_seleccion():
+    """Un clic en un nodo guardado lo agrega a la selección (y la píldora se suelta)."""
+    c = st.session_state.get("pill_guardado")
+    if c:
+        actuales = list(st.session_state.get("nodos_sel", []))
+        if c not in actuales:
+            actuales.append(c)
+        st.session_state["nodos_sel"] = actuales
+    st.session_state["pill_guardado"] = None
+
 
 with st.sidebar:
     st.markdown(f"<h2 style='color:{RE_BLUE};margin-bottom:0;font-weight:700;'>⚡ Informe de nodos</h2>",
@@ -904,105 +1016,46 @@ with st.sidebar:
     moneda = "USD" if "USD" in moneda_sel else "MXN"
 
     st.markdown("**📍 Nodos**")
-    caja_buscador = st.container()
     claves_orden, etiquetas = indice_buscador(llave_catalogo, catalogo) if catalogo else ([], {})
+    seleccion_previa = st.session_state.get("nodos_sel", [])
+    # Los guardados van primero en la lista desplegable
+    en_catalogo = set(claves_orden)
+    primeros = [c for c in claves_orden if c in estados]
+    primeros += [c for c in sorted(estados) if c not in en_catalogo]
+    vistos = set(primeros)
+    opciones = primeros + [c for c in claves_orden if c not in vistos]
+    opciones += [c for c in seleccion_previa if c not in set(opciones)]
+    st.multiselect(
+        "🔎 Buscar y elegir nodos",
+        options=opciones,
+        format_func=lambda c: ICONOS.get(estados.get(c), "") + (etiquetas.get(c) or etiqueta_nodo(c, None)),
+        key="nodos_sel",
+        # «contains»: «Tast» da solo Tastiota y Maniobras Tastiota (el modo fuzzy daba ~980)
+        filter_mode="contains",
+        placeholder="Nombre, clave, zona, estado o kV (p. ej. Tast)",
+        help="Escribe parte del nombre, la clave, la zona, el estado o la tensión. 💾 = historial guardado "
+             "(informe inmediato). Un nodo: ficha individual. Dos o más: comparación.",
+    )
+    sel = list(st.session_state.get("nodos_sel", []))
+    demasiados = len(sel) > MAX_NODOS_INFORME
+    generar = st.button("📑 Generar informe", type="primary", width="stretch", key="btn_generar",
+                        disabled=not sel or demasiados)
+    if demasiados:
+        st.caption(f"⚠️ Máximo {MAX_NODOS_INFORME} nodos por informe.")
+    elif sel:
+        st.caption("1 nodo: ficha individual · 2 o más: comparación con la ficha de cada uno.")
 
-    claves_filtradas = None
-    with st.expander("🎯 Acotar búsqueda (sistema, estado, zona, CCR, kV)"):
-        if catalogo:
-            df_f = catalogo_df(llave_catalogo, catalogo)
-            sistemas_disp = sorted(s for s in df_f["sistema"].dropna().unique() if s)
-            sis_sel = st.selectbox("🌎 Sistema", ["Todos"] + sistemas_disp, key="filt_sis")
-            activos = sis_sel != "Todos"
-            if activos:
-                df_f = df_f[df_f["sistema"] == sis_sel]
-            for campo, etiqueta_f, clave_w in (("estado", "🏛️ Estado(s)", "filt_est"),
-                                               ("municipio", "🏘️ Municipio(s)", "filt_mun"),
-                                               ("zona", "🗺️ Zona de carga", "filt_zona"),
-                                               ("ccr", "📍 CCR (Centro de Control Regional)", "filt_ccr")):
-                disponibles = sorted(v for v in df_f[campo].dropna().unique() if v)
-                elegidos = st.multiselect(etiqueta_f, disponibles, key=clave_w)
-                if elegidos:
-                    df_f = df_f[df_f[campo].isin(elegidos)]
-                    activos = True
-            kvs_disp = sorted(int(k) for k in df_f["kv"].dropna().unique() if k > 0)
-            kv_sel = st.multiselect("⚡ Tensión (kV)", kvs_disp, key="filt_kv")
-            if kv_sel:
-                df_f = df_f[df_f["kv"].isin(kv_sel)]
-                activos = True
-            if activos:
-                claves_filtradas = set(df_f["clave"])
-                n_f = len(claves_filtradas)
-                st.markdown(f"**{n_f:,} nodos** quedan en el buscador")
-                if 0 < n_f <= MAX_AGREGAR_FILTRO:
-                    if st.button(f"➕ Agregar los {n_f} a la selección", key="btn_add_filtrados", width="stretch"):
-                        agregar_nodos([c for c in claves_orden if c in claves_filtradas])
-                elif n_f > MAX_AGREGAR_FILTRO:
-                    st.caption(f"Acota más para agregarlos de una vez (máximo {MAX_AGREGAR_FILTRO}).")
-            else:
-                st.caption("Sin filtros: el buscador ofrece todo el catálogo.")
-        else:
-            st.warning("No hay catálogo cargado.")
-
-    with st.expander("📋 Importar lista de claves"):
-        st.text_area("Claves", key="import_texto", height=100, label_visibility="collapsed",
-                     placeholder="Una clave por línea o separadas por comas\n04TST-115\n04EMY-115")
-        claves_import = parse_lista_claves(st.session_state.get("import_texto", ""))
-        c_imp1, c_imp2 = st.columns(2)
-        if c_imp1.button("➕ Agregar", key="btn_import_add", width="stretch"):
-            if claves_import:
-                agregar_nodos(claves_import, limpiar_importacion=True)
-            st.caption("Pega al menos una clave.")
-        if c_imp2.button("🔁 Reemplazar", key="btn_import_rep", width="stretch"):
-            if claves_import:
-                agregar_nodos(claves_import, reemplazar=True, limpiar_importacion=True)
-            st.caption("Pega al menos una clave.")
-        st.caption("Las claves que no estén en el catálogo se marcan y se consultan como SIN.")
-
-    listas = cargar_listas_guardadas()
-    if listas:
-        with st.expander("📂 Listas guardadas"):
-            nombre_lista = st.selectbox("Lista", list(listas), key="lista_sel", label_visibility="collapsed")
-            st.caption(", ".join(f"{c} 💾" if c in guardados else c for c in listas[nombre_lista]))
-            c_l1, c_l2 = st.columns(2)
-            if c_l1.button("➕ Agregar", key="btn_lista_add", width="stretch"):
-                agregar_nodos(listas[nombre_lista])
-            if c_l2.button("🔁 Reemplazar", key="btn_lista_rep", width="stretch"):
-                agregar_nodos(listas[nombre_lista], reemplazar=True)
-            st.caption("💾 = historial completo guardado (se actualiza a diario). Las listas se editan en "
-                       "`data/listas_nodos.json` del repositorio; un nodo nuevo en una lista queda guardado "
-                       "tras la siguiente corrida de la GitHub Action.")
-
-    with caja_buscador:
-        seleccion_previa = st.session_state.get("nodos_sel", [])
-        base = claves_orden if claves_filtradas is None else [c for c in claves_orden if c in claves_filtradas]
-        en_base = set(base)
-        st.multiselect(
-            "🔎 Buscar y elegir nodos",
-            options=base + [c for c in seleccion_previa if c not in en_base],
-            format_func=lambda c: ("💾 " if c in guardados else "") + (etiquetas.get(c) or etiqueta_nodo(c, None)),
-            key="nodos_sel",
-            # «contains»: «Tast» da solo Tastiota y Maniobras Tastiota (el modo fuzzy daba ~980)
-            filter_mode="contains",
-            placeholder="Nombre, clave, zona o estado (p. ej. Tast)",
-            help="Escribe parte del nombre, la clave, la zona o el estado. 💾 = historial guardado (informe "
-                 "inmediato). Un nodo: ficha individual. Dos o más: comparación.",
-        )
-        sel = list(st.session_state.get("nodos_sel", []))
-        demasiados = len(sel) > MAX_NODOS_INFORME
-        generar = st.button("📑 Generar informe", type="primary", width="stretch", key="btn_generar",
-                            disabled=not sel or demasiados)
-        if demasiados:
-            st.caption(f"⚠️ Máximo {MAX_NODOS_INFORME} nodos por informe.")
-        elif sel:
-            st.caption("1 nodo: ficha individual · 2 o más: comparación con la ficha de cada uno.")
+    atajos = [c for c in primeros if estados.get(c) in ("guardado", "guardando")]
+    if atajos:
+        st.pills("💾 Guardados", atajos, selection_mode="single", key="pill_guardado",
+                 format_func=lambda c: ICONOS.get(estados.get(c), "") + nombre_nodo(c, catalogo),
+                 on_change=pill_a_seleccion, help="Un clic lo agrega a la selección.")
 
     st.divider()
     if st.button("🧹 Limpiar todo", key="btn_clear_all", width="stretch",
-                 help="Borra la selección, los filtros y el informe en pantalla."):
-        for k in ["nodos_sel", "import_texto", "lista_sel", "informe", "ubicaciones", "periodo_modo",
-                  "periodo_anio", "periodo_rango", "vista_sel", "ref_sel", "filt_sis", "filt_est", "filt_mun",
-                  "filt_zona", "filt_ccr", "filt_kv"]:
+                 help="Borra la selección y el informe en pantalla."):
+        for k in ["nodos_sel", "informe", "ubicaciones", "periodo_modo", "periodo_anio", "periodo_rango",
+                  "vista_sel", "ref_sel", "_sin_token", "_error_guardado"]:
             st.session_state.pop(k, None)
         st.query_params.clear()
         st.rerun()
@@ -1053,12 +1106,12 @@ if not inf or set(sel) != set(nodos_informe):
             "El informe parte de **todo el historial disponible** del nodo; después ajustas el período sin "
             "volver a descargar.")
         if guardados:
-            st.markdown("💾 **Historial guardado** (informe inmediato, se actualiza a diario): "
+            st.markdown("💾 **Guardados** (informe inmediato; se actualizan dos veces al día): "
                         + ", ".join(f"{nombre_nodo(c, catalogo)} ({c})" for c in guardados))
         st.caption(f"Los demás nodos se descargan del CENACE al pedirlos: todo el historial (MTR desde el "
                    f"{dp.INICIO_MTR:%d-%m-%Y}) suele tardar 1-3 min; si el CENACE está lento, primero los "
-                   f"últimos 12 meses y un botón completa el resto. Quedan en memoria mientras la app está "
-                   f"despierta.")
+                   f"últimos 12 meses y un botón completa el resto. Para no volver a descargar un nodo, "
+                   f"pulsa **💾 Guardar historial** en su informe.")
 
 # ─── Informe ───
 if inf:
@@ -1079,6 +1132,7 @@ if inf:
 
     for aviso in inf.get("avisos", []):
         st.warning(aviso)
+    render_guardado(claves, catalogo)
 
     # Ampliar el historial de los nodos sin historial guardado
     incompletos = historial_incompleto(claves)

@@ -1,11 +1,13 @@
-"""Mantiene el historial de PML (MTR) de los nodos de las listas guardadas.
+"""Mantiene el historial de PML (MTR) de los nodos guardados.
 
-Lee data/listas_nodos.json, compara con lo que ya hay en la copia local de la
-rama `datos` (indice.json + MTR/*.parquet), descarga del CENACE solo lo que falta
-(la primera vez, todo el historial desde el 27-ene-2017; después, los días nuevos)
-y escribe los archivos. La GitHub Action publica la carpeta en la rama `datos`.
+Lee el registro de nodos guardados (`nodos.json` de la rama `guardados`, que edita la
+app con el botón «Guardar»), compara con lo que ya hay en la copia local de la rama
+`datos` (indice.json + MTR/<clave>/<año>.parquet), descarga del CENACE solo lo que
+falta (la primera vez, todo el historial desde el 27-ene-2017; después, los días
+nuevos) y reescribe solo los años que cambiaron. Los nodos que salieron del registro
+se borran. La GitHub Action publica la carpeta en la rama `datos`.
 
-    python scripts/actualizar_datos.py --destino datos_rama [--nodos 04TST-115,04EMY-115]
+    python scripts/actualizar_datos.py --destino datos_rama --registro guardados_rama/nodos.json
 
 Escribe en $GITHUB_OUTPUT: cambios=true|false, hasta=AAAA-MM-DD, resumen=texto.
 Sale con código 1 si ninguna consulta al CENACE funcionó.
@@ -24,16 +26,13 @@ import datos_pml as dp                                   # noqa: E402
 from catalogo import parse_catalogo, parse_lista_claves  # noqa: E402
 
 
-def claves_vigiladas(ruta_listas, extra=""):
-    claves = []
-    if os.path.exists(ruta_listas):
-        with open(ruta_listas, encoding="utf-8") as fh:
-            listas = json.load(fh)
-        for valores in listas.values():
-            if isinstance(valores, list):
-                claves += parse_lista_claves(" ".join(map(str, valores)))
-    claves += parse_lista_claves(extra or "")
-    return list(dict.fromkeys(claves))
+def leer_registro(ruta):
+    """Claves del registro de guardados. Sin registro legible no se toca nada (exit 1)."""
+    with open(ruta, encoding="utf-8") as fh:
+        registro = json.load(fh)
+    if not isinstance(registro.get("nodos"), dict):
+        raise ValueError("el registro no tiene la clave «nodos»")
+    return parse_lista_claves(" ".join(registro["nodos"]))[:dp.MAX_GUARDADOS]
 
 
 def escribir_readme(destino, indice):
@@ -43,14 +42,14 @@ def escribir_readme(destino, indice):
     texto = "\n".join([
         "# Historial de PML (MTR) — rama generada",
         "",
-        "La escribe la GitHub Action «Actualizar historial de PML (MTR)» con los nodos de",
-        "`data/listas_nodos.json` (rama main). No se edita a mano: cada corrida la reemplaza.",
+        "La escribe la GitHub Action «Actualizar historial de PML (MTR)» con los nodos guardados",
+        "(`nodos.json` de la rama `guardados`). No se edita a mano: cada corrida la reemplaza.",
         "",
         f"Fuente: {indice['fuente']} · actualizado {indice['actualizado']} · "
         f"último día esperado {indice['ultimo_dia_esperado']}.",
         "",
-        "Un Parquet por nodo en `MTR/` (fecha, hora, pml, pml_ene, pml_per, pml_cng, en MXN/MWh)",
-        "y `indice.json` con la cobertura consultada de cada nodo.",
+        "Un Parquet por nodo y año en `MTR/<clave>/<año>.parquet` (fecha, hora, pml, pml_ene, pml_per,",
+        "pml_cng, en MXN/MWh) e `indice.json` con la cobertura consultada de cada nodo.",
         "",
         "| Clave | Nombre | Sistema | Desde | Hasta | Horas |",
         "|---|---|---|---|---|---|",
@@ -73,9 +72,8 @@ def salida(**kw):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--destino", required=True, help="copia local de la rama datos")
-    ap.add_argument("--listas", default=os.path.join(RAIZ, "data", "listas_nodos.json"))
+    ap.add_argument("--registro", required=True, help="nodos.json de la rama guardados")
     ap.add_argument("--catalogo", default=os.path.join(RAIZ, "data", "catalogo_nodos.xlsx"))
-    ap.add_argument("--nodos", default="", help="claves extra separadas por coma")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--max-minutos", type=float, default=240)
     ap.add_argument("--hoy", default="", help="AAAA-MM-DD (pruebas)")
@@ -83,11 +81,12 @@ def main(argv=None):
 
     hoy = date.fromisoformat(args.hoy) if args.hoy else date.today()
     ultimo = dp.ultimo_dia_mtr(hoy)
-    claves = claves_vigiladas(args.listas, args.nodos)
-    if not claves:
-        print("No hay nodos en las listas guardadas.")
-        salida(cambios="false", hasta=ultimo.isoformat(), resumen="sin nodos")
-        return 0
+    try:
+        claves = leer_registro(args.registro)
+    except (OSError, ValueError) as e:
+        print(f"❌ No se pudo leer el registro de nodos guardados ({e}); no se toca nada.")
+        salida(cambios="false", hasta=ultimo.isoformat(), resumen="sin registro")
+        return 1
 
     catalogo, version = parse_catalogo(args.catalogo) if os.path.exists(args.catalogo) else ({}, "")
     sistemas = {c: (catalogo.get(c, {}).get("sistema") or "SIN").upper() for c in claves}
@@ -118,6 +117,11 @@ def main(argv=None):
 
     ahora = dp.ahora_iso()
     cambios = False
+    for c in [c for c in meta_nodos if c not in claves]:       # dejaron de estar guardados
+        dp.borrar_nodo(args.destino, c)
+        del meta_nodos[c]
+        cambios = True
+        print(f"  {c}: fuera del registro, se borra")
     for c in claves:
         meta = dict(meta_nodos.get(c) or {})
         df_nuevo, cubiertos = nuevos.get(c, (None, []))
@@ -125,7 +129,7 @@ def main(argv=None):
         df = dp.fusionar(viejo, df_nuevo)
         cobertura = dp.unir(coberturas[c] + cubiertos)
         cambio_datos = (len(df) > 0) if viejo is None else not df.equals(viejo)
-        if not cambio_datos and cobertura == coberturas[c] and c in meta_nodos:
+        if not cambio_datos and cobertura == coberturas[c] and c in meta_nodos and "anios" in meta:
             continue
         cambios = True
         info = catalogo.get(c, {})
@@ -137,9 +141,11 @@ def main(argv=None):
             "hasta": df["fecha"].iloc[-1].date().isoformat() if len(df) else None,
             "dias_con_datos": int(df["fecha"].nunique()) if len(df) else 0,
         })
-        if cambio_datos or "archivo" not in meta:
-            meta["archivo"], meta["bytes"] = dp.escribir_nodo(args.destino, c, df)
-            meta["actualizado"] = ahora
+        if cambio_datos or "anios" not in meta:
+            meta["anios"] = dp.escribir_anios(args.destino, c, df, viejo, meta, ahora)
+            meta["bytes"] = sum(a["bytes"] for a in meta["anios"].values())
+            meta["actualizado"] = max((a["actualizado"] for a in meta["anios"].values()), default=ahora)
+            meta.pop("archivo", None)
         meta_nodos[c] = meta
 
     errores_txt = [{"sistema": e["consulta"].sistema, "nodos": list(e["consulta"].nodos),

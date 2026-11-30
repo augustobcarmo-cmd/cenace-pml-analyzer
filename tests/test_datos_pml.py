@@ -83,30 +83,77 @@ def test_almacen_en_memoria_fusiona_y_cuenta_versiones():
     assert alm.get("04TST-115") is None and alm.claves() == ["A", "B"]
 
 
-def test_script_de_la_action_descarga_todo_y_luego_solo_lo_nuevo(tmp_path, capsys):
-    listas = tmp_path / "listas.json"
-    listas.write_text(json.dumps({"Prueba": ["04MTS-115", "01VMA-230"]}), encoding="utf-8")
+def test_script_de_la_action_por_registro_por_anio_y_borrado(tmp_path):
+    registro = tmp_path / "nodos.json"
+    registro.write_text(json.dumps({"version": 1, "nodos": {"04MTS-115": {}, "01VMA-230": {}}}), encoding="utf-8")
     destino = tmp_path / "datos"
     sys.path.insert(0, str(RAIZ / "scripts"))
     import actualizar_datos
     salida = tmp_path / "salida.txt"
+    args = ["--destino", str(destino), "--registro", str(registro), "--workers", "4"]
     with mock.patch("requests.Session.get", cf.session_get), \
          mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(salida)}), \
          mock.patch.object(dp, "INICIO_MTR", D(2022, 6, 3)):     # historia corta para la prueba
-        assert actualizar_datos.main(["--destino", str(destino), "--listas", str(listas), "--workers", "4"]) == 0
+        assert actualizar_datos.main(args) == 0
         indice = json.loads((destino / "indice.json").read_text(encoding="utf-8"))
         m = indice["nodos"]["04MTS-115"]
-        assert m["desde"] == cf.INICIO_NODO["04MTS-115"].isoformat() and m["hasta"] == dp.ultimo_dia_mtr().isoformat()
-        df = pd.read_parquet(destino / m["archivo"])
-        assert len(df) == m["filas"] == 24 * ((dp.ultimo_dia_mtr() - cf.INICIO_NODO["04MTS-115"]).days + 1)
+        ultimo = dp.ultimo_dia_mtr()
+        assert m["desde"] == cf.INICIO_NODO["04MTS-115"].isoformat() and m["hasta"] == ultimo.isoformat()
+        assert sorted(m["anios"]) == [str(a) for a in range(2023, ultimo.year + 1)]
+        df = pd.concat(pd.read_parquet(destino / a["archivo"]) for a in m["anios"].values())
+        assert len(df) == m["filas"] == 24 * ((ultimo - cf.INICIO_NODO["04MTS-115"]).days + 1)
         assert indice["nodos"]["01VMA-230"]["filas"] == 0
         assert "cambios=true" in salida.read_text()
         assert (destino / "README.md").read_text(encoding="utf-8").count("|") > 10
+
+        # Segunda corrida: nada nuevo, ningún archivo se reescribe
+        sellos = {a: v["actualizado"] for a, v in m["anios"].items()}
         cf.LLAMADAS["cenace"] = 0
         salida.write_text("")
-        assert actualizar_datos.main(["--destino", str(destino), "--listas", str(listas)]) == 0
-        assert cf.LLAMADAS["cenace"] <= 2                       # solo la cola del nodo sin datos
-        assert len(pd.read_parquet(destino / m["archivo"])) == m["filas"]
+        assert actualizar_datos.main(args) == 0
+        assert cf.LLAMADAS["cenace"] <= 2 and "cambios=false" in salida.read_text()
+
+        # Un día nuevo solo reescribe el año de ese día
+        manana = ultimo + timedelta(days=1)
+        with mock.patch.object(cf, "ultimo_publicado", lambda: manana), \
+             mock.patch.object(dp, "ahora_iso", lambda: "2099-01-01T00:00:00Z"):
+            assert actualizar_datos.main(args + ["--hoy", (D.today() + timedelta(days=1)).isoformat()]) == 0
+        ind2 = json.loads((destino / "indice.json").read_text(encoding="utf-8"))["nodos"]["04MTS-115"]
+        assert ind2["hasta"] == manana.isoformat() and ind2["filas"] == m["filas"] + 24
+        cambiados = {a for a, v in ind2["anios"].items() if sellos.get(a) != v["actualizado"]}
+        assert cambiados == {str(manana.year)}
+
+        # Sale del registro: se borra
+        registro.write_text(json.dumps({"version": 1, "nodos": {"01VMA-230": {}}}), encoding="utf-8")
+        assert actualizar_datos.main(args) == 0
+        indice = json.loads((destino / "indice.json").read_text(encoding="utf-8"))
+        assert "04MTS-115" not in indice["nodos"] and not (destino / "MTR" / "04MTS-115").exists()
+
+        # Sin registro legible no se toca nada
+        assert actualizar_datos.main(["--destino", str(destino), "--registro", str(tmp_path / "no.json")]) == 1
+        assert "01VMA-230" in json.loads((destino / "indice.json").read_text(encoding="utf-8"))["nodos"]
+
+
+def test_migra_el_formato_de_un_archivo_por_nodo(tmp_path):
+    destino = tmp_path / "datos"
+    (destino / "MTR").mkdir(parents=True)
+    ultimo = dp.ultimo_dia_mtr()
+    df = _df_sintetico("04MTS-115", ultimo - timedelta(days=400), ultimo)
+    df.to_parquet(destino / "MTR" / "04MTS-115.parquet", index=False)
+    cob = [[(ultimo - timedelta(days=400)).isoformat(), ultimo.isoformat()]]
+    (destino / "indice.json").write_text(json.dumps({"nodos": {"04MTS-115": {
+        "archivo": "MTR/04MTS-115.parquet", "filas": len(df), "cobertura": cob, "actualizado": "x"}}}))
+    registro = tmp_path / "nodos.json"
+    registro.write_text(json.dumps({"nodos": {"04MTS-115": {}}}), encoding="utf-8")
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import actualizar_datos
+    with mock.patch("requests.Session.get", cf.session_get), mock.patch.object(dp, "INICIO_MTR", ultimo - timedelta(days=400)):
+        assert actualizar_datos.main(["--destino", str(destino), "--registro", str(registro)]) == 0
+    m = json.loads((destino / "indice.json").read_text(encoding="utf-8"))["nodos"]["04MTS-115"]
+    assert "archivo" not in m and set(m["anios"]) == {str(ultimo.year - 1), str(ultimo.year)}
+    assert not (destino / "MTR" / "04MTS-115.parquet").exists()
+    _, series = dp.leer_almacen_local(str(destino))
+    assert series["04MTS-115"].equals(df)
 
 
 def _df_sintetico(nodo, d0, d1):

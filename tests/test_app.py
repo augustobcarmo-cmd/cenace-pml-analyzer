@@ -8,6 +8,7 @@ comparación, el período, la conversión a USD con el FIX de cada día, los enl
 mapa.
 """
 import re
+from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from statistics import mean
@@ -24,17 +25,22 @@ APP = str(Path(__file__).resolve().parents[1] / "app.py")
 NODOS = ["04TST-115", "04EMY-115", "06MTP-115"]
 
 
+@contextmanager
 def _parches(get=cf.requests_get, post=cf.requests_post):
-    return (mock.patch("requests.Session.get", cf.session_get), mock.patch("requests.get", get),
-            mock.patch("requests.post", post))
+    with mock.patch("requests.Session.get", cf.session_get), mock.patch("requests.get", get), \
+         mock.patch("requests.post", post), mock.patch("requests.request", cf.api_request):
+        yield
 
 
-def nueva_app(token=True, query=None):
+def nueva_app(token=True, query=None, token_github=False):
     st.cache_data.clear()
     st.cache_resource.clear()
+    cf.reiniciar_registro()
     at = AppTest.from_file(APP, default_timeout=600)
     if token:
         at.secrets["BANXICO_TOKEN"] = "token-de-prueba"
+    if token_github:
+        at.secrets["GITHUB_DATOS_TOKEN"] = "github_pat_prueba"
     for k, v in (query or {}).items():
         at.query_params[k] = v
     at.run()
@@ -43,8 +49,7 @@ def nueva_app(token=True, query=None):
 
 @pytest.fixture()
 def app():
-    p1, p2, p3 = _parches()
-    with p1, p2, p3:
+    with _parches():
         yield nueva_app()
 
 
@@ -97,6 +102,9 @@ def test_portada_sin_modos_proceso_ni_subida_de_catalogo(app):
     t = textos(app)
     assert version in t and "Generar informe" in t and "Tastiota (04TST-115)" in t
     assert not re.search(r"kmz|scoring|modo de uso|actualizar catálogo", t, re.I)
+    etiquetas = " ".join(e.label for e in app.expander)
+    assert not re.search(r"Acotar búsqueda|Importar lista|Listas guardadas", etiquetas)
+    assert not app.get("text_area")
 
 
 def test_ficha_de_nodo_guardado_sale_sin_consultar_al_cenace(app):
@@ -127,8 +135,7 @@ def test_nodo_sin_historial_baja_todo_el_historial(app):
 
 
 def test_con_el_cenace_lento_baja_12_meses_y_luego_completa():
-    p1, p2, p3 = _parches()
-    with p1, p2, p3, mock.patch.dict("os.environ", {"PML_LIMITE_AUTO": "0"}):
+    with _parches(), mock.patch.dict("os.environ", {"PML_LIMITE_AUTO": "0"}):
         app = nueva_app()
         generar(app, ["06MTP-115"])
         ultimo = dp.ultimo_dia_mtr()
@@ -196,8 +203,7 @@ def test_usd_con_el_fix_de_cada_dia_fines_de_semana_y_feriados(app):
 
 
 def test_usd_sin_token_usa_el_dof_con_los_mismos_valores():
-    p1, p2, p3 = _parches()
-    with p1, p2, p3:
+    with _parches():
         at = nueva_app(token=False)
         generar(at, ["04TST-115"])
         d0, d1 = date(2025, 12, 26), date(2026, 1, 8)
@@ -211,8 +217,7 @@ def test_sin_tipo_de_cambio_avisa_y_queda_en_mxn():
         if "raw.githubusercontent.com" in url:
             return cf.github_get(url)
         raise ConnectionError("sin red")
-    p1, p2, p3 = _parches(get=solo_github)
-    with p1, p2, p3:
+    with _parches(get=solo_github):
         at = nueva_app()
         generar(at, ["04TST-115"])
         at.radio(key="moneda_sel").set_value("🇺🇸 USD (dólares)")
@@ -223,8 +228,7 @@ def test_sin_tipo_de_cambio_avisa_y_queda_en_mxn():
 
 
 def test_enlace_genera_el_informe_con_moneda_y_periodo():
-    p1, p2, p3 = _parches()
-    with p1, p2, p3:
+    with _parches():
         anio = dp.ultimo_dia_mtr().year - 1
         at = nueva_app(query={"nodos": "04TST-115,06MTP-115", "moneda": "USD", "periodo": str(anio)})
         sin_errores(at)
@@ -235,8 +239,7 @@ def test_enlace_genera_el_informe_con_moneda_y_periodo():
 
 
 def test_enlace_de_la_version_anterior_respeta_las_fechas():
-    p1, p2, p3 = _parches()
-    with p1, p2, p3:
+    with _parches():
         at = nueva_app(query={"nodos": "04TST-115", "proceso": "MDA", "modo": "datos",
                               "desde": "2026-01-05", "hasta": "2026-01-11"})
         sin_errores(at)
@@ -292,8 +295,7 @@ def test_semanas_sin_respuesta_quedan_como_huecos_y_se_completan():
             return cf.Resp(503, text="Service Unavailable")
         return cf.session_get(self, url, timeout=timeout)
 
-    p1, p2, p3 = _parches()
-    with p1, p2, p3, mock.patch("datos_pml.time.sleep", lambda s: None):
+    with _parches(), mock.patch("datos_pml.time.sleep", lambda s: None):
         app = nueva_app()
         with mock.patch("requests.Session.get", con_fallas):
             generar(app, ["06MTP-115"])
@@ -307,3 +309,50 @@ def test_semanas_sin_respuesta_quedan_como_huecos_y_se_completan():
         assert 1 <= cf.LLAMADAS["cenace"] <= 6 and "Historial parcial" not in textos(app)
         assert not any("consultas al CENACE con error" in e.label for e in app.expander)
         assert app.session_state["informe"]["errores"] == []
+
+
+def test_guardados_primero_en_el_buscador_y_atajo_a_la_seleccion(app):
+    ms = app.multiselect(key="nodos_sel")
+    assert ms.options[0].startswith("💾 Tastiota · 04TST-115")
+    pills = app.button_group(key="pill_guardado")
+    pills.set_value("04TST-115").run()
+    sin_errores(app)
+    assert app.session_state["nodos_sel"] == ["04TST-115"] and app.session_state["pill_guardado"] is None
+
+
+def test_guardar_un_nodo_desde_su_informe():
+    with _parches():
+        app = nueva_app(token_github=True)
+        generar(app, ["06MTP-115"])
+        assert "**Sin guardar:**" in textos(app)
+        boton(app, "btn_guardar").click()
+        app.run()
+        sin_errores(app)
+        assert "06MTP-115" in cf.REGISTRO["nodos"] and "04TST-115" in cf.REGISTRO["nodos"]
+        assert cf.API["puts"] == ["Guardar 06MTP-115"] and cf.API["token"] == "Bearer github_pat_prueba"
+        assert cf.API["dispatches"] == [{"event_type": "nodos-guardados",
+                                         "client_payload": {"agregar": ["06MTP-115"], "quitar": []}}]
+        assert "⏳ **Guardando:**" in textos(app) and "**Sin guardar:**" not in textos(app)
+        assert any(o.startswith("⏳ ") for o in app.multiselect(key="nodos_sel").options[:2])
+
+
+def test_dejar_de_guardar_un_nodo():
+    with _parches():
+        app = nueva_app(token_github=True)
+        generar(app, ["04TST-115"])
+        assert "💾 **Guardado:**" in textos(app)
+        boton(app, "btn_quitar").click()
+        app.run()
+        sin_errores(app)
+        assert "04TST-115" not in cf.REGISTRO["nodos"] and cf.API["puts"] == ["Dejar de guardar 04TST-115"]
+        assert "🗑️ **Se deja de guardar:**" in textos(app)
+
+
+def test_sin_token_de_github_explica_como_guardar(app):
+    generar(app, ["06MTP-115"])
+    boton(app, "btn_guardar").click()
+    app.run()
+    sin_errores(app)
+    t = textos(app)
+    assert "falta un token de GitHub" in t and "GITHUB_DATOS_TOKEN" in t and '"06MTP-115": {}' in t
+    assert cf.API["puts"] == [] and "06MTP-115" not in cf.REGISTRO["nodos"]

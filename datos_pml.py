@@ -6,8 +6,9 @@
 - Cobertura: intervalos de fechas ya consultados de cada nodo. Un día sin datos dentro
   de la cobertura significa que el CENACE no publicó nada para ese nodo ese día (por
   ejemplo, porque el nodo aún no existía).
-- Almacén persistente: la rama `datos` del repositorio, con un Parquet por nodo y un
-  indice.json. Lo mantiene la GitHub Action con los nodos de las listas guardadas.
+- Almacén persistente: la rama `datos` del repositorio, con un Parquet por nodo y año y un
+  indice.json. Lo mantiene la GitHub Action con los nodos del registro de guardados
+  (rama `guardados`, `nodos.json`), que la app edita con el botón «Guardar».
 - Almacén en memoria: lo que la app descarga mientras está despierta.
 
 Comportamiento del SW-PML verificado el 24-nov-2026:
@@ -51,7 +52,12 @@ PRECIOS = ["pml", "pml_ene", "pml_per", "pml_cng"]
 
 REPO_DATOS = os.environ.get("PML_REPO_DATOS", "augustobcarmo-cmd/cenace-pml-analyzer")
 RAMA_DATOS = os.environ.get("PML_RAMA_DATOS", "datos")
+RAMA_GUARDADOS = os.environ.get("PML_RAMA_GUARDADOS", "guardados")
 INDICE = "indice.json"
+REGISTRO = "nodos.json"             # nodos guardados (rama `guardados`); lo escribe la app
+EVENTO_GUARDAR = "nodos-guardados"  # repository_dispatch que lanza la GitHub Action
+MAX_GUARDADOS = 80
+API_GITHUB = "https://api.github.com"
 
 
 def ultimo_dia_mtr(hoy: date | None = None) -> date:
@@ -350,7 +356,7 @@ class Serie:
     datos: pd.DataFrame = field(default_factory=lambda: normalizar(None))
     cobertura: list = field(default_factory=list)
     version: int = 0
-    remoto: str = ""                # «actualizado» del índice remoto ya cargado
+    remoto: dict = field(default_factory=dict)   # {año: «actualizado»} de lo ya cargado de la rama datos
     intento_cola: float = 0.0       # time.time() del último intento de traer los días nuevos
 
     def desde(self):
@@ -376,7 +382,7 @@ class Almacen:
             return s
 
     def agregar(self, clave: str, df: pd.DataFrame | None = None, cubiertos=(),
-                remoto: str | None = None, reemplazar: bool = False) -> Serie:
+                remoto: dict | None = None, reemplazar: bool = False) -> Serie:
         with self._lock:
             s = self._series.get(clave) or Serie()
             if reemplazar:
@@ -384,8 +390,8 @@ class Almacen:
             if df is not None and not df.empty:
                 s.datos = fusionar(s.datos, df)
             s.cobertura = unir(list(s.cobertura) + list(cubiertos))
-            if remoto is not None:
-                s.remoto = remoto
+            if remoto:
+                s.remoto = {**s.remoto, **remoto}
             s.version += 1
             self._series[clave] = s
             self._series.move_to_end(clave)
@@ -406,20 +412,35 @@ class Almacen:
 
 
 # ─── Almacén persistente (rama `datos`) ──────────────────────────────────
+# Un Parquet por nodo y año: cada corrida solo reescribe los años con datos nuevos, así
+# la rama (un único commit que se reemplaza) deja poco rastro en el repositorio.
+def carpeta_nodo(clave: str, proceso: str = PROCESO) -> str:
+    return f"{proceso}/{re.sub(r'[^A-Za-z0-9_.-]', '_', clave)}"
+
+
+def archivo_anio(clave: str, anio, proceso: str = PROCESO) -> str:
+    return f"{carpeta_nodo(clave, proceso)}/{anio}.parquet"
+
+
 def archivo_nodo(clave: str, proceso: str = PROCESO) -> str:
-    return f"{proceso}/{re.sub(r'[^A-Za-z0-9_.-]', '_', clave)}.parquet"
+    """Formato anterior (un archivo por nodo); se migra al formato por año."""
+    return f"{carpeta_nodo(clave, proceso)}.parquet"
 
 
-def url_remota(ruta: str) -> str:
-    return f"https://raw.githubusercontent.com/{REPO_DATOS}/{RAMA_DATOS}/{ruta}"
+def url_remota(ruta: str, rama: str = RAMA_DATOS) -> str:
+    return f"https://raw.githubusercontent.com/{REPO_DATOS}/{rama}/{ruta}"
 
 
-def leer_indice_remoto(timeout: int = 20) -> dict:
-    """indice.json de la rama `datos`; lanza RuntimeError si no se puede leer."""
+def _get_remoto(ruta: str, rama: str, timeout: int):
     try:
-        r = requests.get(url_remota(INDICE), timeout=timeout)
+        return requests.get(url_remota(ruta, rama), timeout=timeout)
     except requests.RequestException as e:
         raise RuntimeError(f"GitHub no respondió: {type(e).__name__}") from e
+
+
+def leer_json_remoto(ruta: str, rama: str = RAMA_DATOS, timeout: int = 20) -> dict:
+    """JSON de una rama del repositorio ({} si no existe); RuntimeError si falla."""
+    r = _get_remoto(ruta, rama, timeout)
     if r.status_code == 404:
         return {}
     if r.status_code != 200:
@@ -427,22 +448,46 @@ def leer_indice_remoto(timeout: int = 20) -> dict:
     try:
         return json.loads(r.text)
     except ValueError as e:
-        raise RuntimeError("indice.json inválido") from e
+        raise RuntimeError(f"{ruta} inválido") from e
 
 
-def leer_serie_remota(ruta: str, timeout: int = 60) -> pd.DataFrame:
-    """Parquet de un nodo en la rama `datos`; lanza RuntimeError si falla."""
-    try:
-        r = requests.get(url_remota(ruta), timeout=timeout)
-    except requests.RequestException as e:
-        raise RuntimeError(f"GitHub no respondió: {type(e).__name__}") from e
+def leer_indice_remoto(timeout: int = 20) -> dict:
+    return leer_json_remoto(INDICE, RAMA_DATOS, timeout)
+
+
+def leer_registro_remoto(timeout: int = 20) -> dict:
+    return leer_json_remoto(REGISTRO, RAMA_GUARDADOS, timeout)
+
+
+def leer_parquet_remoto(ruta: str, timeout: int = 60) -> pd.DataFrame:
+    r = _get_remoto(ruta, RAMA_DATOS, timeout)
     if r.status_code != 200:
         raise RuntimeError(f"GitHub respondió {r.status_code} para {ruta}")
     return normalizar(pd.read_parquet(io.BytesIO(r.content)))
 
 
+def archivos_del_indice(meta: dict) -> dict:
+    """{año: (ruta, sello)} de un nodo del índice; acepta el formato anterior de un solo archivo."""
+    if meta.get("anios"):
+        return {a: (m["archivo"], m.get("actualizado", "")) for a, m in meta["anios"].items()}
+    if meta.get("archivo") and meta.get("filas"):
+        return {"*": (meta["archivo"], meta.get("actualizado", ""))}
+    return {}
+
+
+def leer_serie_remota(meta: dict, sellos_cargados: dict | None = None, workers: int = 8):
+    """(df con los años nuevos o cambiados, {año: sello}) de un nodo de la rama datos."""
+    pendientes = {a: v for a, v in archivos_del_indice(meta).items()
+                  if (sellos_cargados or {}).get(a) != v[1]}
+    if not pendientes:
+        return normalizar(None), {}
+    with ThreadPoolExecutor(max_workers=min(workers, len(pendientes))) as ex:
+        partes = list(ex.map(lambda v: leer_parquet_remoto(v[0]), pendientes.values()))
+    return fusionar(*partes), {a: v[1] for a, v in pendientes.items()}
+
+
 def leer_almacen_local(carpeta: str) -> tuple[dict, dict]:
-    """(indice, {clave: df}) de una copia local de la rama `datos`."""
+    """(indice, {clave: df}) de una copia local de la rama `datos` (formato por año o anterior)."""
     ruta_ind = os.path.join(carpeta, INDICE)
     indice = {}
     if os.path.exists(ruta_ind):
@@ -450,18 +495,119 @@ def leer_almacen_local(carpeta: str) -> tuple[dict, dict]:
             indice = json.load(fh)
     series = {}
     for clave, meta in (indice.get("nodos") or {}).items():
-        ruta = os.path.join(carpeta, meta.get("archivo") or archivo_nodo(clave))
-        if os.path.exists(ruta):
-            series[clave] = normalizar(pd.read_parquet(ruta))
+        partes = [normalizar(pd.read_parquet(os.path.join(carpeta, ruta)))
+                  for ruta, _ in archivos_del_indice(meta).values()
+                  if os.path.exists(os.path.join(carpeta, ruta))]
+        if partes:
+            series[clave] = fusionar(*partes)
     return indice, series
 
 
-def escribir_nodo(carpeta: str, clave: str, df: pd.DataFrame) -> tuple[str, int]:
-    rel = archivo_nodo(clave)
-    ruta = os.path.join(carpeta, rel)
-    os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    normalizar(df).to_parquet(ruta, index=False, compression="zstd")
-    return rel, os.path.getsize(ruta)
+def escribir_anios(carpeta: str, clave: str, df: pd.DataFrame, previo: pd.DataFrame | None,
+                   meta_previa: dict, sello: str) -> dict:
+    """Escribe los años de un nodo cuyos datos cambiaron. Devuelve el bloque «anios» del índice."""
+    df = normalizar(df)
+    previos = {}
+    if previo is not None and not previo.empty:
+        p = normalizar(previo)
+        previos = {int(a): g.reset_index(drop=True) for a, g in p.groupby(p["fecha"].dt.year)}
+    anios_previos = (meta_previa or {}).get("anios") or {}
+    out = {}
+    for anio, g in df.groupby(df["fecha"].dt.year):
+        anio = int(anio)
+        g = g.reset_index(drop=True)
+        rel = archivo_anio(clave, anio)
+        ruta = os.path.join(carpeta, rel)
+        igual = str(anio) in anios_previos and os.path.exists(ruta) and anio in previos and g.equals(previos[anio])
+        if not igual:
+            os.makedirs(os.path.dirname(ruta), exist_ok=True)
+            g.to_parquet(ruta, index=False, compression="zstd")
+        out[str(anio)] = {"archivo": rel, "filas": int(len(g)), "bytes": os.path.getsize(ruta),
+                          "actualizado": anios_previos[str(anio)]["actualizado"] if igual else sello}
+    legado = os.path.join(carpeta, archivo_nodo(clave))
+    if os.path.exists(legado):                         # migración desde un archivo por nodo
+        os.remove(legado)
+    return out
+
+
+def borrar_nodo(carpeta: str, clave: str):
+    """Quita del almacén local los archivos de un nodo que dejó de estar guardado."""
+    import shutil
+    shutil.rmtree(os.path.join(carpeta, carpeta_nodo(clave)), ignore_errors=True)
+    legado = os.path.join(carpeta, archivo_nodo(clave))
+    if os.path.exists(legado):
+        os.remove(legado)
+
+
+# ─── Registro de nodos guardados (rama `guardados`, lo edita la app) ─────
+def claves_registro(registro: dict) -> list:
+    return list((registro or {}).get("nodos") or {})
+
+
+def _api(token: str, metodo: str, ruta: str, **kw):
+    try:
+        return requests.request(metodo, f"{API_GITHUB}{ruta}", timeout=30, headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"}, **kw)
+    except requests.RequestException as e:
+        raise RuntimeError(f"GitHub no respondió: {type(e).__name__}") from e
+
+
+def _error_api(r) -> str:
+    try:
+        msg = r.json().get("message", "")
+    except ValueError:
+        msg = r.text[:120]
+    if r.status_code in (401, 403):
+        return f"el token no sirve o no tiene permiso de escritura en el repositorio ({r.status_code}: {msg})"
+    return f"GitHub respondió {r.status_code}: {msg}"
+
+
+def actualizar_registro(token: str, agregar=(), quitar=(), nombres: dict | None = None,
+                        hoy: date | None = None) -> dict:
+    """Agrega o quita nodos del registro (rama `guardados`) y lanza la GitHub Action.
+
+    Escritura optimista con el sha del archivo: si otro cambio entró antes, se reintenta.
+    Devuelve el registro nuevo; RuntimeError con un mensaje legible si algo falla.
+    """
+    import base64
+    ruta = f"/repos/{REPO_DATOS}/contents/{REGISTRO}"
+    for _ in range(4):
+        r = _api(token, "GET", ruta, params={"ref": RAMA_GUARDADOS})
+        if r.status_code == 404:
+            raise RuntimeError(f"no existe la rama «{RAMA_GUARDADOS}» con {REGISTRO} en el repositorio")
+        if r.status_code != 200:
+            raise RuntimeError(_error_api(r))
+        actual = r.json()
+        registro = json.loads(base64.b64decode(actual["content"]).decode("utf-8"))
+        nodos = dict(registro.get("nodos") or {})
+        for c in agregar:
+            if c not in nodos:
+                nodos[c] = {"guardado": (hoy or date.today()).isoformat(), "nombre": (nombres or {}).get(c, "")}
+        for c in quitar:
+            nodos.pop(c, None)
+        if len(nodos) > MAX_GUARDADOS:
+            raise RuntimeError(f"el máximo es {MAX_GUARDADOS} nodos guardados")
+        nuevo = {**registro, "version": 1, "nodos": dict(sorted(nodos.items()))}
+        if nuevo == registro:
+            return registro
+        accion = ("Guardar " + ", ".join(agregar)) if agregar else ("Dejar de guardar " + ", ".join(quitar))
+        cuerpo = {"message": accion, "branch": RAMA_GUARDADOS, "sha": actual["sha"],
+                  "content": base64.b64encode((json.dumps(nuevo, ensure_ascii=False, indent=1) + "\n")
+                                              .encode("utf-8")).decode("ascii")}
+        w = _api(token, "PUT", ruta, json=cuerpo)
+        if w.status_code in (200, 201):
+            break
+        if w.status_code not in (409, 422):
+            raise RuntimeError(_error_api(w))
+    else:
+        raise RuntimeError("el registro cambió varias veces seguidas; vuelve a intentarlo")
+    d = _api(token, "POST", f"/repos/{REPO_DATOS}/dispatches",
+             json={"event_type": EVENTO_GUARDAR, "client_payload": {"agregar": list(agregar), "quitar": list(quitar)}})
+    if d.status_code not in (200, 204):
+        raise RuntimeError("registro actualizado, pero no se pudo lanzar la GitHub Action: " + _error_api(d)
+                           + ". Correrá sola a las 9:37 o a las 17:37.")
+    return nuevo
 
 
 def ahora_iso() -> str:

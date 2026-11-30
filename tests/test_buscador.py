@@ -21,9 +21,11 @@ CAMBIOS = RAIZ / "data" / "catalogo_cambios.json"
 def app():
     with mock.patch("requests.Session.get", cf.session_get), \
          mock.patch("requests.get", cf.requests_get), \
-         mock.patch("requests.post", cf.requests_post):
+         mock.patch("requests.post", cf.requests_post), \
+         mock.patch("requests.request", cf.api_request):
         st.cache_data.clear()
         st.cache_resource.clear()
+        cf.reiniciar_registro()
         at = AppTest.from_file(APP, default_timeout=180)
         yield at
 
@@ -71,34 +73,6 @@ def test_buscador_ofrece_todo_el_catalogo_con_etiquetas(app):
     # 💾 = historial guardado en la rama datos (en la prueba, solo 04TST-115)
     assert "💾 Tastiota · 04TST-115 · 115 kV · Hermosillo, Sonora · NOROESTE" in ms.options
     assert "Maniobras Tastiota · 04MTS-115 · 115 kV · Hermosillo, Sonora · NOROESTE" in ms.options
-
-
-def test_filtros_acotan_y_conservan_lo_elegido(app):
-    app.run()
-    app.multiselect(key="nodos_sel").set_value(["01VAJ-230"])
-    app.multiselect(key="filt_est").set_value(["SONORA"])
-    app.run()
-    opciones = app.multiselect(key="nodos_sel").options
-    assert all("Sonora" in o for o in opciones[:-1]) and "01VAJ-230" in opciones[-1]
-    assert app.multiselect(key="nodos_sel").value == ["01VAJ-230"]
-
-
-def test_importar_lista_agrega_y_marca_desconocidas(app):
-    app.run()
-    app.text_area(key="import_texto").set_value("04tst-115, 04EMY-115\nXXX-999")
-    _boton(app, "➕ Agregar").click()
-    app.run()
-    assert app.session_state["nodos_sel"] == ["04TST-115", "04EMY-115", "XXX-999"]
-    assert app.text_area(key="import_texto").value == ""
-    assert {m.label: m.value for m in app.metric}["⚠️ Desconocidos"] == "1"
-
-
-def test_lista_guardada(app):
-    app.run()
-    app.selectbox(key="lista_sel").set_value("Tastiota / El Mayo (SAEE)")
-    next(b for b in app.button if b.key == "btn_lista_add").click()
-    app.run()
-    assert app.session_state["nodos_sel"] == ["04TST-115", "04MTS-115", "04EMY-115"]
 
 
 def test_novedades_del_catalogo(app):
