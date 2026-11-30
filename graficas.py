@@ -23,6 +23,10 @@ C_ENERGIA, C_CONGESTION, C_PERDIDAS, C_DIF = SERIE[0], SERIE[1], SERIE[2], TEXTO
 SECUENCIAL = [[0.0, "#f1f6fc"], [0.25, "#bcd5f2"], [0.5, "#6fa3e2"], [0.75, "#2a6fc4"], [1.0, "#0d3a73"]]
 DIVERGENTE = [[0.0, "#1d5fae"], [0.25, "#7fb0e6"], [0.5, "#e7e6e2"], [0.75, "#f09a92"], [1.0, "#c22e2d"]]
 HORA_TXT = "Hora (1 = 00:00-01:00)"
+# Fechas sin nombres de meses (Plotly los pondría en inglés): años, mes/año o día/mes/año según el zoom
+FORMATO_FECHAS = [dict(dtickrange=[None, "M1"], value="%d/%m/%Y"),
+                  dict(dtickrange=["M1", "M12"], value="%m/%Y"),
+                  dict(dtickrange=["M12", None], value="%Y")]
 
 
 def _rgba(hexcolor: str, alpha: float) -> str:
@@ -38,9 +42,19 @@ def colores_nodos(claves) -> dict:
 
 def _estilo(fig: go.Figure, titulo: str, y: str = "", x: str = "", altura: int = 380,
             hover: str = "x unified") -> go.Figure:
+    """Estilo común de las gráficas cartesianas.
+
+    La plantilla va explícita: al importarse, Streamlit cambia la plantilla por defecto de Plotly
+    a la suya, que no reserva margen para las etiquetas de los ejes, y el app dibuja con
+    theme=None. Sin plantilla propia los valores de los ejes quedaban fuera del lienzo.
+    Título, leyenda y ejes empujan los márgenes según lo que ocupan (automargin), así que no
+    se pisan aunque la leyenda baje a varias filas en pantallas angostas.
+    """
     fig.update_layout(
-        title=dict(text=titulo, x=0, xanchor="left", font=dict(size=15, color=TEXTO)),
-        height=altura, margin=dict(l=8, r=8, t=56, b=8),
+        template="plotly_white", autotypenumbers="strict",
+        title=dict(text=titulo, x=0, xanchor="left", y=1, yanchor="top", yref="container",
+                   pad=dict(t=6, b=10), automargin=True, font=dict(size=15, color=TEXTO)),
+        height=altura, margin=dict(l=8, r=8, t=8, b=8),
         plot_bgcolor="white", paper_bgcolor="white",
         font=dict(family="Arial, sans-serif", size=12, color=TEXTO),
         hovermode=hover, barcornerradius=4,
@@ -48,12 +62,28 @@ def _estilo(fig: go.Figure, titulo: str, y: str = "", x: str = "", altura: int =
                     font=dict(color=TEXTO_2), title=None),
         hoverlabel=dict(bgcolor="white", font_color=TEXTO, bordercolor=EJE),
     )
-    fig.update_xaxes(showgrid=False, linecolor=EJE, ticks="outside", tickcolor=EJE,
-                     title=dict(text=x, font=dict(color=TEXTO_2)), tickfont=dict(color=TEXTO_2))
-    fig.update_yaxes(gridcolor=REJILLA, zeroline=True, zerolinecolor="#8f8e89", zerolinewidth=1,
-                     linecolor=EJE, title=dict(text=y, font=dict(color=TEXTO_2)),
-                     tickfont=dict(color=TEXTO_2), separatethousands=True)
+    fig.update_xaxes(automargin=True, showgrid=False, zeroline=False, linecolor=EJE, ticks="outside",
+                     tickcolor=EJE, title=dict(text=x, standoff=10, font=dict(color=TEXTO_2)),
+                     tickfont=dict(color=TEXTO_2))
+    fig.update_yaxes(automargin=True, gridcolor=REJILLA, zeroline=True, zerolinecolor="#8f8e89",
+                     zerolinewidth=1, linecolor=EJE, title=dict(text=y, standoff=10, font=dict(color=TEXTO_2)),
+                     tickfont=dict(color=TEXTO_2), separatethousands=True, exponentformat="none")
+    if _eje_de_fechas(fig):
+        fig.update_xaxes(tickformatstops=FORMATO_FECHAS, hoverformat="%m/%Y")
     return fig
+
+
+def _eje_de_fechas(fig: go.Figure) -> bool:
+    for t in fig.data:
+        x = getattr(t, "x", None)
+        if x is not None and len(x):
+            return pd.api.types.is_datetime64_any_dtype(pd.Index(x))
+    return False
+
+
+def _eje_horas(fig: go.Figure) -> None:
+    """Eje numérico de horas 1-24: una marca por hora y sin las horas 0 y 25 del relleno automático."""
+    fig.update_xaxes(dtick=1, range=[0.5, 24.5])
 
 
 def _banda(fig, x, bajo, alto, color, alpha, nombre, mostrar=True):
@@ -107,7 +137,7 @@ def componentes_horarios(horario: pd.DataFrame, u: str) -> go.Figure:
         fig.add_trace(go.Scatter(x=horario.index, y=horario[col], name=nombre, mode="lines+markers",
                                  line=dict(color=color, width=2), marker=dict(size=6),
                                  hovertemplate="%{y:,.1f}"))
-    fig.update_xaxes(dtick=1)
+    _eje_horas(fig)
     return _estilo(fig, "Pérdidas y congestión por hora del día (promedio)", u, HORA_TXT)
 
 
@@ -121,7 +151,7 @@ def mapa_calor(m: pd.DataFrame, titulo: str, u: str, divergente: bool = False) -
         z=z, x=[str(c) for c in m.columns], y=list(m.index),
         colorscale=DIVERGENTE if divergente else SECUENCIAL, xgap=1, ygap=1,
         colorbar=dict(title=dict(text=u, font=dict(color=TEXTO_2)), thickness=12,
-                      tickfont=dict(color=TEXTO_2)),
+                      tickfont=dict(color=TEXTO_2), separatethousands=True, exponentformat="none"),
         hovertemplate="%{y}, hora %{x}: %{z:,.1f}<extra></extra>", **kw))
     fig.update_yaxes(autorange="reversed", showgrid=False, zeroline=False)
     fig.update_xaxes(dtick=1)
@@ -137,7 +167,7 @@ def perfil_horario(horario: pd.DataFrame, u: str) -> go.Figure:
                              line=dict(color=TEXTO_2, width=2, dash="dot"), hovertemplate="%{y:,.0f}"))
     fig.add_trace(go.Scatter(x=x, y=horario["promedio"], name="Promedio", mode="lines+markers",
                              line=dict(color=AZUL, width=2), marker=dict(size=6), hovertemplate="%{y:,.0f}"))
-    fig.update_xaxes(dtick=1)
+    _eje_horas(fig)
     return _estilo(fig, "Perfil intradiario: distribución del PML por hora", u, HORA_TXT)
 
 
@@ -151,7 +181,7 @@ def perfil_por_anio(horario_anual: pd.DataFrame, u: str) -> go.Figure:
         fig.add_trace(go.Scatter(x=horario_anual.columns, y=horario_anual.loc[anio], name=str(anio),
                                  mode="lines", line=dict(color=color, width=2),
                                  hovertemplate=f"{anio}: " + "%{y:,.0f}<extra></extra>"))
-    fig.update_xaxes(dtick=1)
+    _eje_horas(fig)
     return _estilo(fig, "Perfil intradiario promedio por año", u, HORA_TXT, hover="closest")
 
 
@@ -187,7 +217,7 @@ def horas_bateria(bess_horas: pd.DataFrame) -> go.Figure:
     fig.add_trace(go.Bar(x=bess_horas.index, y=bess_horas["descarga"], name="Entre las 4 más caras (descarga)",
                          marker_color=SERIE[1], hovertemplate="%{y:.0f} % de los días"))
     fig.update_layout(barmode="group", bargap=0.2, bargroupgap=0.08)
-    fig.update_xaxes(dtick=1)
+    _eje_horas(fig)
     fig.update_yaxes(ticksuffix=" %")
     return _estilo(fig, "¿Cuándo cargar y descargar? Frecuencia de cada hora", "% de los días", HORA_TXT)
 
@@ -209,8 +239,9 @@ def lineas_nodos(df: pd.DataFrame, colores: dict, titulo: str, y: str, x: str = 
             line=dict(color=colores.get(c, OTROS), width=2 if colores.get(c) != OTROS else 1.2),
             marker=dict(size=6), hovertemplate="%{y:,.1f}"))
     if por_hora:
-        fig.update_xaxes(dtick=1)
-    return _estilo(fig, titulo, y, x)
+        _eje_horas(fig)
+    # Con muchos nodos la leyenda ocupa varias filas: la gráfica crece para que el trazo no se aplaste
+    return _estilo(fig, titulo, y, x, altura=380 + 20 * max(0, len(df.columns) - 3))
 
 
 def barras_nodos(s: pd.Series, colores: dict, titulo: str, y: str, formato: str = ",.0f") -> go.Figure:
