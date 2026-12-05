@@ -1,0 +1,222 @@
+{
+ "version": 1,
+ "proceso": "MTR",
+ "actualizado": "2026-12-05T04:41:04Z",
+ "ultimo_dia_esperado": "2026-11-28",
+ "catalogo": "v2026-11-18",
+ "fuente": "CENACE, servicio web SW-PML (MTR)",
+ "nodos": {
+  "03HOM-230": {
+   "sistema": "SIN",
+   "nombre": "Horus Maniobras",
+   "cobertura": [
+    [
+     "2017-01-27",
+     "2026-11-28"
+    ]
+   ],
+   "filas": 52944,
+   "desde": "2020-11-14",
+   "hasta": "2026-11-28",
+   "dias_con_datos": 2206,
+   "anios": {
+    "2020": {
+     "archivo": "MTR/03HOM-230/2020.parquet",
+     "filas": 1152,
+     "bytes": 22208,
+     "actualizado": "2026-11-30T21:19:37Z"
+    },
+    "2021": {
+     "archivo": "MTR/03HOM-230/2021.parquet",
+     "filas": 8760,
+     "bytes": 129877,
+     "actualizado": "2026-11-30T21:19:37Z"
+    },
+    "2022": {
+     "archivo": "MTR/03HOM-230/2022.parquet",
+     "filas": 8760,
+     "bytes": 136087,
+     "actualizado": "2026-11-30T21:19:37Z"
+    },
+    "2023": {
+     "archivo": "MTR/03HOM-230/2023.parquet",
+     "filas": 8760,
+     "bytes": 134340,
+     "actualizado": "2026-11-30T21:19:37Z"
+    },
+    "2024": {
+     "archivo": "MTR/03HOM-230/2024.parquet",
+     "filas": 8784,
+     "bytes": 142851,
+     "actualizado": "2026-11-30T21:19:37Z"
+    },
+    "2025": {
+     "archivo": "MTR/03HOM-230/2025.parquet",
+     "filas": 8760,
+     "bytes": 136313,
+     "actualizado": "2026-11-30T21:19:37Z"
+    },
+    "2026": {
+     "archivo": "MTR/03HOM-230/2026.parquet",
+     "filas": 7968,
+     "bytes": 120725,
+     "actualizado": "2026-12-05T04:41:04Z"
+    }
+   },
+   "bytes": 822401,
+   "actualizado": "2026-12-05T04:41:04Z"
+  },
+  "03OCL-115": {
+   "sistema": "SIN",
+   "nombre": "Ojo Caliente",
+   "cobertura": [
+    [
+     "2017-01-27",
+     "2026-11-28"
+    ]
+   ],
+   "filas": 86232,
+   "desde": "2017-01-27",
+   "hasta": "2026-11-28",
+   "dias_con_datos": 3593,
+   "anios": {
+    "2017": {
+     "archivo": "MTR/03OCL-115/2017.parquet",
+     "filas": 8136,
+     "bytes": 126702,
+     "actualizado": "2026-11-30T21:47:33Z"
+    },
+    "2018": {
+     "archivo": "MTR/03OCL-115/2018.parquet",
+     "filas": 8760,
+     "bytes": 149474,
+     "actualizado": "2026-11-30T21:47:33Z"
+    },
+    "2019": {
+     "archivo": "MTR/03OCL-115/2019.parquet",
+     "filas": 8760,
+     "bytes": 151509,
+     "actualizado": "2026-11-30T23:05:18Z"
+    },
+    "2020": {
+     "archivo": "MTR/03OCL-115/2020.parquet",
+     "filas": 8784,
+     "bytes": 134205,
+     "actualizado": "2026-11-30T23:05:18Z"
+    },
+    "2021": {
+     "archivo": "MTR/03OCL-115/2021.parquet",
+     "filas": 8760,
+     "bytes": 134216,
+     "actualizado": "2026-11-30T21:47:33Z"
+    },
+    "2022": {
+     "archivo": "MTR/03OCL-115/2022.parquet",
+     "filas": 8760,
+     "bytes": 141354,
+     "actualizado": "2026-11-30T21:47:33Z"
+    },
+    "2023": {
+     "archivo": "MTR/03OCL-115/2023.parquet",
+     "filas": 8760,
+     "bytes": 141721,
+     "actualizado": "2026-11-30T21:47:33Z"
+    },
+    "2024": {
+     "archivo": "MTR/03OCL-115/2024.parquet",
+     "filas": 8784,
+     "bytes": 148071,
+     "actualizado": "2026-11-30T21:47:33Z"
+    },
+    "2025": {
+     "archivo": "MTR/03OCL-115/2025.parquet",
+     "filas": 8760,
+     "bytes": 145430,
+     "actualizado": "2026-11-30T21:47:33Z"
+    },
+    "2026": {
+     "archivo": "MTR/03OCL-115/2026.parquet",
+     "filas": 7968,
+     "bytes": 126729,
+     "actualizado": "2026-12-05T04:41:04Z"
+    }
+   },
+   "bytes": 1399411,
+   "actualizado": "2026-12-05T04:41:04Z"
+  },
+  "04EMY-115": {
+   "sistema": "SIN",
+   "nombre": "El Mayo",
+   "cobertura": [
+    [
+     "2017-01-27",
+     "2026-11-28"
+    ]
+   ],
+   "filas": 8208,
+   "desde": "2025-12-22",
+   "hasta": "2026-11-28",
+   "dias_con_datos": 342,
+   "bytes": 155940,
+   "actualizado": "2026-12-05T04:41:04Z",
+   "anios": {
+    "2025": {
+     "archivo": "MTR/04EMY-115/2025.parquet",
+     "filas": 240,
+     "bytes": 8775,
+     "actualizado": "2026-11-30T18:02:33Z"
+    },
+    "2026": {
+     "archivo": "MTR/04EMY-115/2026.parquet",
+     "filas": 7968,
+     "bytes": 147165,
+     "actualizado": "2026-12-05T04:41:04Z"
+    }
+   }
+  },
+  "04MTS-115": {
+   "sistema": "SIN",
+   "nombre": "Maniobras Tastiota",
+   "cobertura": [
+    [
+     "2017-01-27",
+     "2026-11-28"
+    ]
+   ],
+   "filas": 31632,
+   "desde": "2023-04-21",
+   "hasta": "2026-11-28",
+   "dias_con_datos": 1318,
+   "bytes": 596621,
+   "actualizado": "2026-12-05T04:41:04Z",
+   "anios": {
+    "2023": {
+     "archivo": "MTR/04MTS-115/2023.parquet",
+     "filas": 6120,
+     "bytes": 114769,
+     "actualizado": "2026-11-30T18:02:33Z"
+    },
+    "2024": {
+     "archivo": "MTR/04MTS-115/2024.parquet",
+     "filas": 8784,
+     "bytes": 169186,
+     "actualizado": "2026-11-30T18:02:33Z"
+    },
+    "2025": {
+     "archivo": "MTR/04MTS-115/2025.parquet",
+     "filas": 8760,
+     "bytes": 164524,
+     "actualizado": "2026-11-30T18:02:33Z"
+    },
+    "2026": {
+     "archivo": "MTR/04MTS-115/2026.parquet",
+     "filas": 7968,
+     "bytes": 148142,
+     "actualizado": "2026-12-05T04:41:04Z"
+    }
+   }
+  }
+ },
+ "errores_ultima_corrida": [],
+ "consultas_pendientes": 0
+}
