@@ -196,6 +196,8 @@ def parsear(texto: str) -> dict:
     return out
 
 
+# Desde el 23-dic-2026 el CENACE contesta 403 al nombre que la biblioteca pone por omisión («python-requests»): hay que presentarse.
+CLIENTE = "PML-CENACE/1.0"
 _local = threading.local()
 
 
@@ -203,6 +205,7 @@ def _sesion() -> requests.Session:
     s = getattr(_local, "sesion", None)
     if s is None:
         s = requests.Session()
+        s.headers["User-Agent"] = CLIENTE
         s.verify = False            # la cadena de certificados del CENACE no siempre valida
         _local.sesion = s
     return s

@@ -60,6 +60,8 @@ def _inicio(nodo):
 
 
 def session_get(self, url, timeout=None, **kw):
+    if self.headers["User-Agent"].startswith("python-requests"):      # así contesta el de verdad desde el 23-dic-2026
+        return Resp(403, "<html><head><title>403 Forbidden</title></head></html>")
     LLAMADAS["cenace"] += 1
     m = re.search(r"/SIM/(\w+)/(\w+)/([^/]+)/(\d{4})/(\d{2})/(\d{2})/(\d{4})/(\d{2})/(\d{2})/JSON$", url)
     assert m, url
