@@ -1,0 +1,45 @@
+name: Actualizar ubicación de los NodosP
+
+# Una vez por semana, después del catálogo: busca en OpenStreetMap la subestación de cada nodo
+# y guarda las coincidencias en data/ubicaciones.json, que es lo que dibuja el mapa de PML de
+# Inteligencia MX.
+on:
+  schedule:
+    - cron: "53 13 * * 1"   # lunes 13:53 UTC (7:53 en CDMX)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/actualizar_ubicaciones.py
+      - ubicacion.py
+      - .github/workflows/actualizar-ubicaciones.yml
+
+permissions:
+  contents: write
+
+jobs:
+  ubicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Instalar dependencias
+        run: pip install requests==2.34.2 openpyxl==3.1.5
+
+      - name: Buscar las subestaciones
+        run: python scripts/actualizar_ubicaciones.py
+
+      - name: Commit si cambió algo
+        run: |
+          git add data/ubicaciones.json
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Ubicación de los NodosP según OpenStreetMap"
+          git pull -q --rebase
+          git push -q

@@ -6,7 +6,7 @@ Aplicación web que arma un **informe estándar de NodosP** con los Precios Marg
 
 Es un fork de [CENACE PML Analyzer](https://github.com/sebasrf44/cenace-pml-analyzer) de Sebastian Roldan (SRF), reducido a lo que trata de PML.
 
-App publicada: https://pml-cenace-mx.streamlit.app
+Se usa en **Inteligencia MX**, la plataforma única del proyecto (acceso con invitación), que toma de aquí los cálculos (`informe.py`), las gráficas (`graficas.py`), el catálogo y las ubicaciones (`data/`) y el historial de la rama `datos`. La app de Streamlit (`app.py`, https://pml-cenace-mx.streamlit.app) es la versión anterior y se va a apagar; el resto de esta página la describe.
 
 ## Cómo se usa
 
@@ -96,10 +96,13 @@ La app muestra las novedades de cada versión, con un botón para agregar los no
 ├── catalogo.py                            # Lectura, etiquetas y diferencias del catálogo
 ├── scripts/actualizar_datos.py            # Historial de los nodos guardados (rama datos)
 ├── scripts/actualizar_catalogo.py         # Descarga y valida el catálogo nuevo
+├── scripts/actualizar_ubicaciones.py      # Ubicación aproximada de todos los nodos, para el mapa de la plataforma
 ├── .github/workflows/actualizar-datos.yml  # Historial de los nodos guardados (ramas guardados → datos)
 ├── .github/workflows/actualizar-catalogo.yml
+├── .github/workflows/actualizar-ubicaciones.yml
 ├── data/catalogo_nodos.xlsx               # Catálogo oficial de NodosP del CENACE
 ├── data/catalogo_cambios.json             # Novedades de la última versión (lo escribe la Action)
+├── data/ubicaciones.json                  # Ubicaciones (lo escribe la Action, los lunes)
 └── tests/                                 # Pruebas con CENACE, Banxico, DOF, GitHub y OSM simulados
 ```
 
