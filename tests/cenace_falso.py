@@ -45,7 +45,8 @@ def componentes(nodo, dia, hora):
 
 
 class Resp:
-    def __init__(self, status=200, text="", payload=None, content=None):
+    def __init__(self, status=200, text="", payload=None, content=None, headers=None):
+        self.headers = headers or {}
         self.status_code = status
         self.text = text if payload is None else json.dumps(payload)
         self._payload = payload

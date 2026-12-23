@@ -246,3 +246,24 @@ def test_con_el_cenace_colgado_la_descarga_respeta_el_limite():
     assert pendientes and len(pendientes) + rec.consultas + len(errores) == len(plan)
     assert all(c.fin.year == 2026 or c.ini.year == 2026 for c in plan[:rec.consultas])   # lo reciente primero
     lento.set()
+
+
+def test_si_el_cenace_pide_una_pausa_larga_no_se_insiste():
+    import time
+    atendidas = []
+
+    def con_limite(self, url, timeout=None, **kw):
+        if len(atendidas) >= 100:
+            return cf.Resp(429, headers={"Retry-After": "299"})
+        atendidas.append(url)
+        return cf.session_get(self, url, timeout=timeout)
+
+    ultimo = dp.ultimo_dia_mtr()
+    plan = dp.planificar({"04TST-115": [(D(2020, 1, 1), ultimo)]}, {}, ultimo)
+    rec = dp.Recolector(ultimo)
+    t0 = time.time()
+    with mock.patch("requests.Session.get", con_limite):
+        errores, pendientes = dp.ejecutar(plan, rec, workers=4)
+    assert time.time() - t0 < 10 and not errores
+    assert rec.consultas == 100 and len(pendientes) == len(plan) - 100
+    assert {c.ini for c in pendientes}.isdisjoint({c.ini for c in plan[:90]})       # lo que falta es lo más viejo
