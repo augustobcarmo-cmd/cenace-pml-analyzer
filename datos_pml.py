@@ -198,6 +198,10 @@ def parsear(texto: str) -> dict:
 
 # Desde el 23-dic-2026 el CENACE contesta 403 al nombre que la biblioteca pone por omisión («python-requests»): hay que presentarse.
 CLIENTE = "PML-CENACE/1.0"
+# El CENACE atiende unas 500 consultas seguidas y luego contesta 429 con «Retry-After: 299» (medido el 23-dic-2026). Insistir no sirve:
+# si pide más de unos segundos, lo que falta queda pendiente.
+LIMITE = "HTTP 429"
+PAUSA_CORTA = 20
 _local = threading.local()
 
 
@@ -216,6 +220,7 @@ def consultar(consulta: Consulta, reintentos: int = 4, espera: float = 1.0):
 
     Tras una falla de red se descarta la sesión: una conexión que el servidor (o un
     intermediario) cerró sin avisar deja colgada la siguiente consulta hasta el timeout.
+    Si el CENACE pide una pausa larga, devuelve LIMITE sin reintentar.
     """
     error = "sin respuesta"
     for intento in range(reintentos):
@@ -244,7 +249,11 @@ def consultar(consulta: Consulta, reintentos: int = 4, espera: float = 1.0):
             else:
                 error = f"HTTP {r.status_code}"
                 if r.status_code == 429:
-                    time.sleep(espera * 4 * 2 ** intento)
+                    pausa = r.headers.get("Retry-After", "")
+                    pausa = int(pausa) if pausa.isdigit() else 0
+                    if pausa > PAUSA_CORTA:
+                        return None, LIMITE
+                    time.sleep(max(pausa, espera * 4 * 2 ** intento))
         if intento < reintentos - 1:
             time.sleep(espera * 2 ** intento)
     return None, error
@@ -256,17 +265,18 @@ def ejecutar(consultas, al_llegar, workers: int = 8, progreso=None, limite: floa
 
     limite: time.time() a partir del cual no se lanzan consultas nuevas; las que siguen en
     curso se esperan `gracia` segundos más y luego se abandonan (cuentan como pendientes).
+    Si el CENACE pide una pausa larga tampoco se lanzan más: lo que falta queda pendiente.
     Devuelve (errores [{consulta, error}], pendientes sin resultado).
     """
     errores, pendientes = [], list(consultas)
-    total, hechas = len(pendientes), 0
+    total, hechas, frenado = len(pendientes), 0, False
     pendientes.reverse()                    # pop() saca la primera
     ex = ThreadPoolExecutor(max_workers=max(1, workers))
     en_curso = {}
     try:
         while pendientes or en_curso:
             ahora = time.time()
-            lanzar = limite is None or ahora < limite
+            lanzar = not frenado and (limite is None or ahora < limite)
             while pendientes and len(en_curso) < workers * 2 and lanzar:
                 c = pendientes.pop()
                 en_curso[ex.submit(consultar, c, 4, espera)] = c
@@ -284,6 +294,10 @@ def ejecutar(consultas, al_llegar, workers: int = 8, progreso=None, limite: floa
             for fut in listos:
                 c = en_curso.pop(fut)
                 datos, error = fut.result()
+                if error == LIMITE:
+                    frenado = True
+                    pendientes.append(c)
+                    continue
                 hechas += 1
                 if error is None:
                     al_llegar(c, datos)
