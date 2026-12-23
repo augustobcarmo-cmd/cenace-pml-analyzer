@@ -1,0 +1,22 @@
+name: Prueba temporal de red (se borra)
+on:
+  push:
+    branches: [prueba-red-temporal]
+permissions:
+  contents: read
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: CENACE y Overpass desde GitHub
+        run: |
+          U="https://ws01.cenace.gob.mx:8082/SWPML/SIM/SIN/MTR"
+          for v in "" "-k"; do for i in 1 2; do
+            curl $v -sS -m 60 -o /tmp/r.json -w "curl ${v:-(verificando)}: HTTP %{http_code} en %{time_total}s, %{size_download} bytes\n" "$U/04MTS-115/2026/12/01/2026/12/07/JSON" || true
+          done; done
+          curl -k -sS -m 60 -D - -o /dev/null "$U/04MTS-115/2026/12/01/2026/12/07/JSON" | tr -d '\r' || true
+          curl -sS -m 60 -o /dev/null -w "Overpass estado: HTTP %{http_code} en %{time_total}s\n" https://overpass-api.de/api/status || true
+          curl -sS -m 170 -A "PML-CENACE/1.0 (github.com/augustobcarmo-cmd/cenace-pml-analyzer)" -o /tmp/o.json -w "Overpass subestaciones: HTTP %{http_code} en %{time_total}s, %{size_download} bytes\n" \
+            --data-urlencode 'data=[out:json][timeout:150];area["ISO3166-1"="MX"]->.mx;(node["power"="substation"](area.mx);way["power"="substation"](area.mx););out center tags;' https://overpass-api.de/api/interpreter || true
+          head -c 300 /tmp/o.json || true
