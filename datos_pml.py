@@ -198,7 +198,7 @@ def parsear(texto: str) -> dict:
 
 # Desde el 23-dic-2026 el CENACE contesta 403 al nombre que la biblioteca pone por omisión («python-requests»): hay que presentarse.
 CLIENTE = "PML-CENACE/1.0"
-# El CENACE atiende unas 500 consultas seguidas y luego contesta 429 con «Retry-After: 299» (medido el 23-dic-2026). Insistir no sirve:
+# El CENACE atiende unas 350 consultas seguidas y luego contesta 429 con «Retry-After: 299» (medido el 23-dic-2026). Insistir no sirve:
 # si pide más de unos segundos, lo que falta queda pendiente.
 LIMITE = "HTTP 429"
 PAUSA_CORTA = 20
