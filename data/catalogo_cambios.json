@@ -1,96 +1,115 @@
 {
- "version": "v2026-11-18",
- "version_anterior": "v2026-07-16",
- "revisado": "2026-11-24T14:07:16+00:00",
- "fuente": "https://www.cenace.gob.mx/Docs/01_MECP/CatalogoNodosP/2026/Cat%C3%A1logo%20NodosP%20Sistema%20El%C3%A9ctrico%20Nacional%20(v2026-11-18).xlsx",
- "nodos": 2615,
+ "version": "v2026-12-22",
+ "version_anterior": "v2026-11-18",
+ "revisado": "2026-12-28T23:26:35+00:00",
+ "fuente": "https://www.cenace.gob.mx/Docs/01_MECP/CatalogoNodosP/2026/Cat%C3%A1logo%20NodosP%20Sistema%20El%C3%A9ctrico%20Nacional%20(v2026-12-22).xlsx",
+ "nodos": 2624,
  "altas": [
   {
-   "clave": "01VMA-230",
+   "clave": "01TTD-230",
    "sistema": "SIN",
    "ccr": "CENTRAL",
-   "zona": "VDM NORTE",
-   "nombre": "Valle de Mexico Maniobras",
+   "zona": "VDM SUR",
+   "nombre": "Tren Interurbano México - Toluca Dos",
    "kv": 230,
-   "estado": "MEXICO",
-   "municipio": "AXAPUSCO"
+   "estado": "CIUDAD DE MEXICO",
+   "municipio": "CUAJIMALPA DE MORELOS"
   },
   {
-   "clave": "01VMA-AGR",
+   "clave": "02PRI-AGR",
    "sistema": "SIN",
-   "ccr": "CENTRAL",
-   "zona": "VDM NORTE",
-   "nombre": "Valle de Mexico Maniobras",
+   "ccr": "ORIENTAL",
+   "zona": "POZA RICA",
+   "nombre": "Poza Rica",
    "kv": 0,
-   "estado": "MEXICO",
-   "municipio": "AXAPUSCO"
+   "estado": "VERACRUZ DE IGNACIO DE LA LLAVE",
+   "municipio": "TIHUATLAN"
   },
   {
-   "clave": "01VSP-230",
-   "sistema": "SIN",
-   "ccr": "CENTRAL",
-   "zona": "VDM NORTE",
-   "nombre": "Valle de San Pedro",
-   "kv": 230,
-   "estado": "MEXICO",
-   "municipio": "TECAMAC"
-  },
-  {
-   "clave": "03MPK-115",
-   "sistema": "SIN",
-   "ccr": "OCCIDENTAL",
-   "zona": "AGUASCALIENTES",
-   "nombre": "Maniobras Vesta Park Aguascalientes",
-   "kv": 115,
-   "estado": "AGUASCALIENTES",
-   "municipio": "AGUASCALIENTES"
-  },
-  {
-   "clave": "03PSM-230",
+   "clave": "03SAU-AGR",
    "sistema": "SIN",
    "ccr": "OCCIDENTAL",
    "zona": "QUERETARO",
-   "nombre": "Pesma Dos Maniobras",
-   "kv": 230,
-   "estado": "GUANAJUATO",
-   "municipio": "SAN MIGUEL DE ALLENDE"
+   "nombre": "El Sauz",
+   "kv": 0,
+   "estado": "QUERETARO",
+   "municipio": "PEDRO ESCOBEDO"
   },
   {
-   "clave": "03TLJ-230",
+   "clave": "03SLM-AGR",
    "sistema": "SIN",
    "ccr": "OCCIDENTAL",
-   "zona": "GUADALAJARA",
-   "nombre": "Tlajomulco",
+   "zona": "IRAPUATO",
+   "nombre": "Salamanca",
+   "kv": 0,
+   "estado": "GUANAJUATO",
+   "municipio": "SALAMANCA"
+  },
+  {
+   "clave": "06GLO-400",
+   "sistema": "SIN",
+   "ccr": "NORESTE",
+   "zona": "MONTERREY",
+   "nombre": "Las Glorias",
+   "kv": 400,
+   "estado": "NUEVO LEON",
+   "municipio": "GENERAL ZUAZUA"
+  },
+  {
+   "clave": "06HUI-AGR",
+   "sistema": "SIN",
+   "ccr": "NORESTE",
+   "zona": "MONTERREY",
+   "nombre": "Huinala",
+   "kv": 0,
+   "estado": "NUEVO LEON",
+   "municipio": "APODACA"
+  },
+  {
+   "clave": "06SBM-230",
+   "sistema": "SIN",
+   "ccr": "NORESTE",
+   "zona": "MONTERREY",
+   "nombre": "Subnor Maniobras",
    "kv": 230,
-   "estado": "JALISCO",
-   "municipio": "TLAJOMULCO DE ZUÑIGA"
+   "estado": "NUEVO LEON",
+   "municipio": "GENERAL ESCOBEDO"
+  },
+  {
+   "clave": "07LMA-AGR",
+   "sistema": "BCA",
+   "ccr": "BAJA CALIFORNIA",
+   "zona": "MEXICALI",
+   "nombre": "Libramiento Maniobras",
+   "kv": 0,
+   "estado": "BAJA CALIFORNIA",
+   "municipio": "MEXICALI"
+  },
+  {
+   "clave": "08MDP-AGR",
+   "sistema": "SIN",
+   "ccr": "PENINSULAR",
+   "zona": "MERIDA",
+   "nombre": "Merida Potencia",
+   "kv": 0,
+   "estado": "YUCATAN",
+   "municipio": "MERIDA"
   }
  ],
  "bajas": [],
- "cambios": [],
+ "cambios": [
+  {
+   "clave": "01VMA-AGR",
+   "campo": "kv",
+   "antes": 0,
+   "despues": 400
+  }
+ ],
  "control_de_cambios": [
   {
-   "numero": "163",
-   "descripcion": "Sin cambios relevantes respecto al catalogo del mes anterior",
-   "version": "2026-08-19",
-   "responsable": "Unidad de Soporte de la Operación (USO)"
-  },
-  {
-   "numero": "164",
-   "descripcion": "Alta del nuevo NodoP 03TLJ-230",
-   "version": "2026-09-23",
-   "responsable": "Unidad de Soporte de la Operación (USO)"
-  },
-  {
-   "numero": "165",
-   "descripcion": "Alta del nuevo NodoP 03MPK-115",
-   "version": "2026-10-23",
-   "responsable": "Unidad de Soporte de la Operación (USO)"
-  },
-  {
-   "numero": "166",
-   "descripcion": "Alta de los nuevos NodosP 01VSP-230, 01VMA-230, 01VMA-AGR y 03PSM-230",
-   "version": "2026-11-18",
+   "numero": "167",
+   "descripcion": "Alta de los nuevos NodosP 01TTD-230, 02PRI-AGR, 03SAU-AGR, 03SLM-AGR, 06GLO-400, 06HUI-AGR, 06SBM-230, 07LMA-AGR y 08MDP-AGR",
+   "version": "2026-12-22",
    "responsable": "Unidad de Soporte de la Operación (USO)"
   }
  ]
